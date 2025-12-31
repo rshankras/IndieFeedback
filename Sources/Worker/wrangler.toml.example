@@ -1,0 +1,48 @@
+# IndieFeedback Worker configuration template
+# Copy this file to wrangler.toml and fill in your own values:
+#   cp wrangler.toml.example wrangler.toml
+# (wrangler.toml is gitignored so your private config never gets committed)
+
+name = "your-app-feedback"
+main = "src/index.js"
+compatibility_date = "2024-01-01"
+
+# Your Cloudflare account ID (Cloudflare dashboard → Workers & Pages → right sidebar)
+account_id = "YOUR_CLOUDFLARE_ACCOUNT_ID"
+
+# KV Namespace for caching, rate limiting, and vote tracking
+# Create your own: wrangler kv namespace create "FEEDBACK_CACHE"
+[[kv_namespaces]]
+binding = "FEEDBACK_CACHE"
+id = "YOUR_KV_NAMESPACE_ID"
+preview_id = "YOUR_KV_PREVIEW_NAMESPACE_ID"
+
+# ============================================
+# CONFIGURATION - Customize for your app
+# ============================================
+[vars]
+# GitHub repository to store feedback (as GitHub Issues)
+REPO_OWNER = "your-github-username"
+REPO_NAME = "your-repo-name"
+
+# Rate limiting: requests per device per hour
+RATE_LIMIT_PER_HOUR = "100"
+
+# ============================================
+# Environment-specific configurations
+# (used by npm run deploy:staging / deploy:production)
+# ============================================
+[env.production]
+name = "your-app-feedback-prod"
+
+[env.staging]
+name = "your-app-feedback-staging"
+
+# ============================================
+# Secrets (set via: wrangler secret put SECRET_NAME)
+# ============================================
+# Required:
+# - GITHUB_TOKEN: GitHub Personal Access Token with 'repo' scope
+#
+# Optional:
+# - API_SECRET: Secret for additional app authentication

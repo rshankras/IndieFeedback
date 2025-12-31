@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+DerivedData/
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Cloudflare Worker
+Sources/Worker/node_modules/
+Sources/Worker/.wrangler/
+
+# Private Worker configs (use wrangler.toml.example as the template)
+Sources/Worker/wrangler.toml
+Sources/Worker/wrangler-*.toml

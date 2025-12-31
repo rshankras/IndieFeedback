@@ -1,0 +1,307 @@
+# IndieFeedback
+
+A zero-cost, GitHub-powered feedback system for iOS and macOS apps. Collect bug reports and feature requests from your users without any monthly subscription fees.
+
+## Why IndieFeedback?
+
+- **Zero Cost** - Uses GitHub Issues for storage and Cloudflare Workers free tier
+- **No Database Required** - GitHub is your database
+- **Privacy Friendly** - No user accounts needed, anonymous feedback
+- **Full Control** - Your data stays in your GitHub repository
+- **Cross-Platform** - Works on iOS 17+ and macOS 14+
+
+## How It Works
+
+```
+┌─────────────────┐     HTTPS      ┌─────────────────────┐     GitHub API     ┌─────────────────┐
+│  iOS/macOS App  │ ──────────────▶│  Cloudflare Worker  │ ──────────────────▶│  GitHub Issues  │
+│                 │◀────────────── │    (Edge Proxy)     │◀────────────────── │   (Storage)     │
+└─────────────────┘                └─────────────────────┘                    └─────────────────┘
+```
+
+1. **App** sends feedback to your Cloudflare Worker
+2. **Worker** proxies requests to GitHub Issues API
+3. **GitHub** stores feedback as issues with labels
+4. **Votes** are tracked per device using Cloudflare KV
+
+## Quick Start
+
+### Step 1: Deploy the Cloudflare Worker
+
+1. Create a [Cloudflare account](https://cloudflare.com) (free)
+2. Install Wrangler CLI:
+   ```bash
+   npm install -g wrangler
+   wrangler login
+   ```
+
+3. Navigate to the worker directory:
+   ```bash
+   cd Sources/Worker
+   ```
+
+4. Create your config from the template and update it with your settings:
+   ```bash
+   cp wrangler.toml.example wrangler.toml
+   ```
+   ```toml
+   name = "your-app-feedback"
+   account_id = "your-cloudflare-account-id"
+
+   [vars]
+   REPO_OWNER = "your-github-username"
+   REPO_NAME = "your-repo-name"
+   ```
+
+5. Create a [GitHub Personal Access Token](https://github.com/settings/tokens/new) with `repo` scope
+
+6. Add the token as a secret:
+   ```bash
+   wrangler secret put GITHUB_TOKEN
+   # Paste your token when prompted
+   ```
+
+7. Create the KV namespace used for caching, rate limiting, and vote tracking:
+   ```bash
+   wrangler kv namespace create FEEDBACK_CACHE
+   wrangler kv namespace create FEEDBACK_CACHE --preview
+   ```
+   Copy the output IDs into your `wrangler.toml`
+
+8. Deploy:
+   ```bash
+   wrangler deploy
+   ```
+
+   You'll get a URL like: `https://your-app-feedback.your-subdomain.workers.dev`
+
+### Step 2: Add to Your App
+
+#### Using Swift Package Manager
+
+Add to your `Package.swift`:
+```swift
+dependencies: [
+    .package(url: "https://github.com/rshankras/IndieFeedback", branch: "main")
+]
+```
+
+Or in Xcode: File → Add Package Dependencies → Enter the repository URL
+
+#### Basic Usage
+
+```swift
+import IndieFeedback
+
+struct ContentView: View {
+    var body: some View {
+        IndieFeedbackView(
+            workerURL: "https://your-app-feedback.workers.dev"
+        )
+    }
+}
+```
+
+#### In a Sheet
+
+```swift
+struct MyView: View {
+    @State private var showFeedback = false
+
+    var body: some View {
+        Button("Send Feedback") {
+            showFeedback = true
+        }
+        .sheet(isPresented: $showFeedback) {
+            IndieFeedbackView(
+                workerURL: "https://your-app-feedback.workers.dev",
+                appName: "MyApp"
+            )
+        }
+    }
+}
+```
+
+## Increasing Discoverability
+
+Users often don't notice feedback options buried in settings. IndieFeedback provides three optional components to make feedback more discoverable:
+
+### Shake to Feedback
+
+On iOS, users can shake their device to instantly open the feedback form. On macOS, the keyboard shortcut Cmd+Shift+F does the same.
+
+```swift
+ContentView()
+    .shakeToFeedback(workerURL: "https://your-worker.workers.dev")
+```
+
+Tip: Mention this during onboarding - "Shake anytime to send feedback!"
+
+### Floating Feedback Button
+
+A persistent button that floats over your content, always visible and accessible.
+
+```swift
+// As a view modifier (easiest)
+TabView { ... }
+    .feedbackButton(
+        workerURL: "https://your-worker.workers.dev",
+        alignment: .bottomTrailing
+    )
+
+// Or as a standalone view
+ZStack(alignment: .bottomTrailing) {
+    MainContent()
+    FeedbackButton(
+        workerURL: "https://your-worker.workers.dev",
+        style: .labeled("Feedback"),
+        tint: .blue
+    )
+    .padding()
+}
+```
+
+Button styles:
+- `.compact` - Icon only
+- `.expanded` - Expands on hover (macOS)
+- `.labeled("Text")` - Icon with custom text
+
+### Smart Feedback Prompt
+
+A non-intrusive prompt that appears after certain conditions are met.
+
+```swift
+ContentView()
+    .feedbackPrompt(
+        workerURL: "https://your-worker.workers.dev",
+        trigger: .afterSessions(5),      // Show after 5 app opens
+        cooldown: .days(30)              // Don't ask again for 30 days
+    )
+```
+
+Trigger options:
+- `.afterSessions(5)` - After N app sessions
+- `.afterDays(7)` - After N days since install
+- `.afterSessionsAndDays(sessions: 3, days: 7)` - Both conditions
+- `.immediately` - For testing
+
+Customize the message:
+```swift
+.feedbackPrompt(
+    workerURL: "https://your-worker.workers.dev",
+    trigger: .afterSessions(5),
+    cooldown: .weeks(4),
+    title: "Enjoying MyApp?",
+    message: "We'd love to hear what you think!",
+    positiveButton: "Share Feedback",
+    negativeButton: "Not Now"
+)
+```
+
+## Features
+
+### For Users
+- Submit bug reports and feature requests
+- Vote on existing feedback
+- View feedback status (Open, Planned, In Progress, Completed, Released)
+- Add comments to feedback items
+- Search and filter feedback
+
+### For Developers
+- All feedback appears as GitHub Issues
+- Use GitHub labels for organization
+- Manage status via GitHub labels
+- Reply to users through GitHub comments
+- View voting data in issue comments
+
+## GitHub Labels
+
+IndieFeedback uses these labels to organize feedback:
+
+| Label | Purpose |
+|-------|---------|
+| `user-feedback` | All feedback items |
+| `bug` | Bug reports |
+| `enhancement` | Feature requests |
+| `status:planned` | Marked for implementation |
+| `status:in-progress` | Currently being worked on |
+| `status:completed` | Implementation complete |
+| `status:released` | Available in a release |
+
+Create these labels in your GitHub repository for proper categorization.
+
+## API Endpoints
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/health` | GET | Health check |
+| `/feedback/list` | GET | List all feedback |
+| `/feedback/submit` | POST | Submit new feedback |
+| `/feedback/:id` | GET | Get feedback details |
+| `/feedback/:id/vote` | POST | Toggle vote |
+| `/feedback/:id/comment` | POST | Add comment |
+| `/roadmap` | GET | Get milestones |
+| `/changelog` | GET | Get releases |
+
+## Example Apps
+
+The repository includes example apps demonstrating all components:
+
+- `IOSExample/` - iOS app with shake gesture, floating button, and smart prompt
+- `MacOSExample/` - macOS app with Cmd+Shift+F shortcut, expandable button, and smart prompt
+
+Both examples show how to combine multiple components together. Run them to see the features in action.
+
+## Configuration Options
+
+```swift
+IndieFeedbackView(
+    workerURL: String,  // Required: Your Cloudflare Worker URL
+    appName: String?    // Optional: App name for Keychain storage
+)
+```
+
+## Costs
+
+- **GitHub**: Free (public or private repos)
+- **Cloudflare Workers**: Free tier includes 100,000 requests/day
+- **Cloudflare KV**: Free tier includes 100,000 reads/day, 1,000 writes/day
+
+For most indie apps, you'll never exceed the free tiers.
+
+## Requirements
+
+- iOS 17.0+ / macOS 14.0+
+- Swift 5.9+
+- Xcode 15.0+
+
+## Privacy
+
+- No user accounts required
+- Device ID stored locally in Keychain (for vote tracking only)
+- No personal data collected
+- All data stored in your own GitHub repository
+
+## Troubleshooting
+
+### Worker returns 401 Unauthorized
+- Verify your GitHub token has `repo` scope
+- Check the token is correctly set: `wrangler secret list`
+- Ensure the token has access to the target repository
+
+### Votes not persisting
+- Verify KV namespaces are created and bound in `wrangler.toml`
+- Check KV namespace IDs match
+
+### No feedback appearing
+- Confirm the worker URL is correct (no trailing slash)
+- Check GitHub repo has the required labels created
+- Verify network connectivity
+
+## License
+
+MIT License - See LICENSE file for details.
+
+## Author
+
+Created by [Ravi Shankar](https://github.com/rshankras)
