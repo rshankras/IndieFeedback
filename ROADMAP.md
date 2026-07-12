@@ -46,7 +46,8 @@ Vote data used to live only in Cloudflare KV, split from the feedback itself. No
 - ✅ **CI**: GitHub Actions builds the package + macOS example and runs the Worker unit tests on every push/PR.
 - ✅ **Comparison section** in the README (vs Canny/WishKit/Fider) so visitors can self-select quickly.
 - ✅ **README screenshots/GIF** — animated demo + stills of the board, composer with duplicate detection, success screen, and smart prompt.
-- ✅ **Repository is public.** Remaining: submit to the **Swift Package Index** and announce.
+- ✅ **Repository is public.**
+- ✅ **Swift Package Index** submitted ([PackageList#14378](https://github.com/SwiftPackageIndex/PackageList/pull/14378)). Remaining: announce.
 
 ## 4. Intuitive feedback UX — ✅ done
 
