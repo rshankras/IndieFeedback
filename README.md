@@ -10,6 +10,18 @@ A zero-cost, GitHub-powered feedback system for iOS and macOS apps. Collect bug 
 - **Full Control** - Your data stays in your GitHub repository
 - **Cross-Platform** - Works on iOS 17+ and macOS 14+
 
+## See It in Action
+
+<p align="center">
+  <img src=".github/assets/indiefeedback-demo.gif" width="300" alt="IndieFeedback demo cycling through the feedback board, the one-box composer with duplicate detection, the success screen, and the smart prompt" />
+</p>
+
+| Feedback board | Duplicate detection | Success | Smart prompt |
+|:---:|:---:|:---:|:---:|
+| ![Feedback board with voting](.github/assets/ios-board.png) | ![Composer suggesting an existing item to vote on instead](.github/assets/ios-compose.png) | ![Success screen showing the created item](.github/assets/ios-success.png) | ![Smart feedback prompt](.github/assets/ios-prompt.png) |
+
+Every screen is native SwiftUI. The composer derives the title from the first line, auto-detects bug vs. idea, and surfaces similar existing feedback while typing — so users vote instead of filing duplicates.
+
 ## How It Works
 
 ```
