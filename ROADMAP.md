@@ -45,8 +45,8 @@ Vote data used to live only in Cloudflare KV, split from the feedback itself. No
 - ✅ **Tag a release** (`1.1.0`) and recommend a version requirement in the README instead of `branch: "main"`.
 - ✅ **CI**: GitHub Actions builds the package + macOS example and runs the Worker unit tests on every push/PR.
 - ✅ **Comparison section** in the README (vs Canny/WishKit/Fider) so visitors can self-select quickly.
-- ⬜ **README screenshots/GIF** of the iOS and macOS views (needs a worker with real data).
-- ⬜ **Flip the repository public**, then submit to the **Swift Package Index**.
+- ✅ **README screenshots/GIF** — animated demo + stills of the board, composer with duplicate detection, success screen, and smart prompt.
+- ✅ **Repository is public.** Remaining: submit to the **Swift Package Index** and announce.
 
 ## 4. Intuitive feedback UX — ✅ done
 
