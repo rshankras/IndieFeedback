@@ -142,9 +142,32 @@ struct MyView: View {
 }
 ```
 
+## Integration Points at a Glance
+
+Every entry point is one line, and they all accept the same optional `appID:`/`apiSecret:` parameters:
+
+| Entry point | One-liner | Best for |
+|---|---|---|
+| Full feedback board | `IndieFeedbackView(workerURL:)` | A sheet, tab, or navigation destination |
+| Shake gesture / ⌘⇧F | `.shakeToFeedback(workerURL:)` | Ambient, app-wide capture |
+| Floating button | `.feedbackButton(workerURL:)` | Betas & feedback-forward apps |
+| Settings row | `FeedbackSettingsRow(workerURL:)` | Where users look first |
+| macOS Help menu | `FeedbackCommands()` | Every Mac app (it's the convention) |
+| Smart prompt | `.feedbackPrompt(workerURL:trigger:)` | Proactively asking at the right moment |
+| Programmatic | `FeedbackCenter.present()` + `.feedbackSheet(workerURL:)` | Custom buttons, error screens, onboarding |
+| Shipped toast | `.feedbackShippedToast(workerURL:)` | Closing the loop when voted items ship |
+
+**Recommended recipes:**
+- **Minimal** (utility app): `FeedbackSettingsRow` + `.shakeToFeedback`
+- **Standard** (most apps): those two + `.feedbackShippedToast` + `.feedbackPrompt(trigger: .afterEvents(...))`
+- **Feedback-forward** (beta, building in public): add `.feedbackButton` and surface the full board in your menu
+- **macOS**: always add `FeedbackCommands()` — two lines, matches every Mac app users know
+
+Don't stack every capture entry point at once — a Settings row, one ambient gesture, and a well-timed prompt covers discovery without feeling naggy.
+
 ## Increasing Discoverability
 
-Users often don't notice feedback options buried in settings. IndieFeedback provides three optional components to make feedback more discoverable:
+Users often don't notice feedback options buried in settings. IndieFeedback provides optional components to make feedback more discoverable:
 
 ### Shake to Feedback
 
@@ -210,6 +233,14 @@ And in your Settings screen, drop in a ready-made row that opens the full feedba
 ```swift
 Section("Support") {
     FeedbackSettingsRow(workerURL: "https://your-worker.workers.dev")
+}
+```
+
+If you instrument feedback opens, the row takes an optional `onPresent` hook:
+
+```swift
+FeedbackSettingsRow(workerURL: "https://your-worker.workers.dev") {
+    Analytics.logEvent("feedback_opened", parameters: ["source": "settings"])
 }
 ```
 
