@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  swift:
+    name: Swift package + macOS example
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build package
+        run: swift build
+      - name: Build macOS example (consumes the package via local path)
+        run: >
+          xcodebuild -project MacOSExample/MacOSExample.xcodeproj
+          -scheme MacOSExample -configuration Debug build
+          CODE_SIGNING_ALLOWED=NO
+
+  worker:
+    name: Cloudflare Worker tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Sources/Worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Syntax check
+        run: for f in src/*.js; do node --check "$f"; done
+      - name: Unit tests
+        run: npm test

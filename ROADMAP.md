@@ -41,11 +41,12 @@ Vote data used to live only in Cloudflare KV, split from the feedback itself. No
 
 ## 3. Release preparation
 
-- **Consolidate the client code**: make `Sources/IndieFeedback/` the single source of truth — remove the legacy `Sources/iOS/` copy and have both example apps depend on the package via a local path instead of embedding file copies.
-- **Tag `1.0.0`** and update the README to recommend a version requirement instead of `branch: "main"`.
-- **README polish**: screenshots/GIF of the iOS and macOS views.
-- **CI**: GitHub Actions workflow running `swift build` on pull requests.
-- **Swift Package Index** submission once public.
+- ✅ **Consolidate the client code**: `Sources/IndieFeedback/` is the single source of truth — the legacy `Sources/iOS/` copy is gone and both example apps consume the package via a local path dependency.
+- ✅ **Tag a release** (`1.1.0`) and recommend a version requirement in the README instead of `branch: "main"`.
+- ✅ **CI**: GitHub Actions builds the package + macOS example and runs the Worker unit tests on every push/PR.
+- ✅ **Comparison section** in the README (vs Canny/WishKit/Fider) so visitors can self-select quickly.
+- ⬜ **README screenshots/GIF** of the iOS and macOS views (needs a worker with real data).
+- ⬜ **Flip the repository public**, then submit to the **Swift Package Index**.
 
 ---
 

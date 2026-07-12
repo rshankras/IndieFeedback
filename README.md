@@ -90,7 +90,7 @@ A zero-cost, GitHub-powered feedback system for iOS and macOS apps. Collect bug 
 Add to your `Package.swift`:
 ```swift
 dependencies: [
-    .package(url: "https://github.com/rshankras/IndieFeedback", branch: "main")
+    .package(url: "https://github.com/rshankras/IndieFeedback", from: "1.1.0")
 ]
 ```
 
@@ -251,14 +251,26 @@ Create these labels in your GitHub repository for proper categorization.
 | `/roadmap` | GET | Get milestones |
 | `/changelog` | GET | Get releases |
 
+## How It Compares
+
+| | IndieFeedback | Canny / Sleekplan | WishKit | Fider (self-hosted) |
+|---|---|---|---|---|
+| Cost | **$0** (free tiers) | Free tier, then $/mo | Free tier, then $/mo | ~$5+/mo VPS |
+| Native SwiftUI UI | ✅ | Web embed | ✅ | Web |
+| Where feedback lives | **Your GitHub Issues** | Their database | Their database | Your database |
+| Infrastructure you run | One Cloudflare Worker | None | None | Server + DB |
+| Reply to users from | GitHub (incl. mobile app) | Their dashboard | Their dashboard | Their web UI |
+
+The trade-off is honest: setup takes ~30 minutes instead of five, and it's Apple-platforms-only. In exchange you own every byte, pay nothing, and triage feedback with the GitHub workflow you already use.
+
 ## Example Apps
 
-The repository includes example apps demonstrating all components:
+The repository includes example apps demonstrating all components — both consume the actual package via a local path dependency, so they always exercise the real API:
 
 - `IOSExample/` - iOS app with shake gesture, floating button, and smart prompt
 - `MacOSExample/` - macOS app with Cmd+Shift+F shortcut, expandable button, and smart prompt
 
-Both examples show how to combine multiple components together. Run them to see the features in action.
+Both examples show how to combine multiple components together. Point `workerURL` at your deployed worker and run them to see the features in action (opening the example projects requires Xcode 16+).
 
 ## One Worker, Many Apps
 
