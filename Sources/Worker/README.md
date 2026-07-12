@@ -4,12 +4,14 @@ Cloudflare Worker that proxies GitHub API requests for the IndieFeedback system.
 
 ## Features
 
-- Create GitHub issues (bugs/features) from iOS app
-- Vote on issues using GitHub reactions
+- Create GitHub issues (bugs/features) from iOS/macOS apps
+- Vote on issues — stored in a bot-maintained ledger comment on each issue (GitHub is the source of truth, KV is the cache)
 - Comment on issues
 - Fetch feedback list with voting status
 - Get product roadmap (milestones)
-- Rate limiting per device
+- **Multi-tenant**: one deployment can serve all your apps via `?app=<id>`
+- **GitHub App auth**: mints its own short-lived tokens — no token renewal, ever
+- Rate limiting per device (falls back to client IP)
 - Response caching for better performance
 
 ## Setup
@@ -18,7 +20,7 @@ Cloudflare Worker that proxies GitHub API requests for the IndieFeedback system.
 
 1. [Node.js](https://nodejs.org/) (v16+)
 2. [Cloudflare account](https://dash.cloudflare.com/sign-up)
-3. [GitHub Personal Access Token](https://github.com/settings/tokens)
+3. GitHub credentials: a [GitHub App](https://github.com/settings/apps) (recommended) or a [Personal Access Token](https://github.com/settings/tokens)
 
 ### Installation
 
@@ -46,20 +48,47 @@ npx wrangler kv:namespace create "FEEDBACK_CACHE" --preview
    - Add the KV namespace IDs
    - Set `REPO_OWNER` and `REPO_NAME` to your feedback repository
 
-2. **Set GitHub Token**:
+2. **Set GitHub credentials** — choose one mode:
+
+   **Mode 1: GitHub App (recommended — never needs renewal)**
+   1. Create a GitHub App (Settings → Developer settings → GitHub Apps):
+      - Permissions: **Issues: Read & Write** only (add **Contents: Read** if you use the changelog endpoint on a private repo)
+      - Uncheck webhooks; no callback URL needed
+   2. Install it on your feedback repo(s)
+   3. Generate and download a private key, then convert it to PKCS#8:
+      ```bash
+      openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt -in downloaded-key.pem -out app-pkcs8.pem
+      ```
+   4. Set the secrets:
+      ```bash
+      npx wrangler secret put GITHUB_APP_ID              # the App ID from its settings page
+      npx wrangler secret put GITHUB_APP_PRIVATE_KEY < app-pkcs8.pem
+      ```
+
+   **Mode 2: Personal Access Token (simpler)**
    ```bash
    npx wrangler secret put GITHUB_TOKEN
    # Paste your GitHub Personal Access Token when prompted
+   # Required scope: repo (or public_repo for public repos)
+   # Tip: choose "No expiration" on a classic token, ideally on a
+   # machine account limited to your feedback repos
    ```
+   If both modes are configured, `GITHUB_TOKEN` wins.
 
-   **Token Scopes Required**:
-   - `repo` (for private repo) or `public_repo` (for public repo)
-   - `write:discussion` (if using GitHub Discussions)
-
-3. **Optional: Set API Secret** (for app authentication):
+3. **Optional: Set API Secret** (so only your apps can call the worker):
    ```bash
    npx wrangler secret put API_SECRET
    ```
+   Clients must then send this value in the `X-API-Secret` header
+   (the Swift package's `apiSecret` parameter).
+
+4. **Optional: Serve multiple apps from one worker** — add an `APPS` var
+   in `wrangler.toml` mapping app IDs to repos:
+   ```toml
+   APPS = '{"myapp": {"owner": "you", "repo": "MyApp"}}'
+   ```
+   Clients select an app with `?app=myapp` (the Swift package's `appID`
+   parameter). Requests without `?app=` use `REPO_OWNER`/`REPO_NAME`.
 
 ### Development
 
@@ -161,24 +190,33 @@ iOS App → Cloudflare Worker → GitHub API
 
 ## Rate Limiting
 
-- 30 requests per device per hour (configurable)
-- Uses device UUID for tracking
+- 30 requests per device per hour (configurable via `RATE_LIMIT_PER_HOUR`)
+- Uses device UUID for tracking, falling back to client IP for anonymous requests
 - Returns 429 status when limit exceeded
 
 ## Caching
 
-- Feedback list: 5 minutes
-- Roadmap: 1 hour
+- Feedback list: 2 minutes (bypass with `&bustCache=1`)
+- Roadmap / changelog: 1 hour
 - Issue details: 2 minutes
+- GitHub App installation tokens: ~55 minutes
 - Reduces GitHub API calls and improves performance
+
+## Votes
+
+Votes live in a bot-maintained "ledger" comment on each issue
+(`🗳️ N votes` + a hidden JSON block of hashed device IDs). GitHub is the
+source of truth; KV caches counts for fast list rendering and self-heals
+from the ledger whenever an issue's comments are fetched. Device IDs are
+stored as SHA-256 prefixes, so nothing identifying appears in your repo.
 
 ## Security
 
-- GitHub token never exposed to client
-- Device UUID validation
-- Rate limiting prevents abuse
-- Optional API secret for app authentication
-- CORS configured for your app domain only
+- GitHub credentials never exposed to client
+- GitHub App mode: credential is repo-scoped and tokens rotate hourly
+- Rate limiting per device with IP fallback prevents abuse
+- Optional API secret (`X-API-Secret` header) restricts access to your apps
+- CORS restrictable via `ALLOWED_ORIGIN` (default `*`)
 
 ## Monitoring
 

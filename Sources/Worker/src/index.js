@@ -2,44 +2,56 @@
  * IndieFeedback Worker
  * Cloudflare Worker that proxies GitHub API for feedback system
  * https://github.com/rshankras/IndieFeedback
+ *
+ * Multi-tenant: one deployment can serve many apps. Requests carry an
+ * optional `?app=<id>` parameter that maps to a repo via the APPS config
+ * var; requests without it fall back to REPO_OWNER/REPO_NAME.
  */
 
-import { Router } from './router';
 import { GitHubClient } from './github';
+import { GitHubAuth } from './auth';
 import { RateLimiter } from './ratelimiter';
 import { CacheManager } from './cache';
 import { VoteManager } from './votemanager';
-
-const router = new Router();
-
-// CORS headers for iOS app
-const corsHeaders = {
-	'Access-Control-Allow-Origin': '*', // TODO: Restrict to your app domain in production
-	'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-	'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-};
 
 /**
  * Main request handler
  */
 export default {
 	async fetch(request, env, ctx) {
+		const corsHeaders = {
+			'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
+			'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+			'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Secret',
+		};
+
 		// Handle CORS preflight
 		if (request.method === 'OPTIONS') {
 			return new Response(null, { headers: corsHeaders });
 		}
 
 		try {
-			// Initialize services
-			const github = new GitHubClient(env.GITHUB_TOKEN, env.REPO_OWNER, env.REPO_NAME);
-			const rateLimiter = new RateLimiter(env.FEEDBACK_CACHE, parseInt(env.RATE_LIMIT_PER_HOUR || '30'));
-			const cache = new CacheManager(env.FEEDBACK_CACHE);
-			const voteManager = new VoteManager(env.FEEDBACK_CACHE);
-
 			// Parse request
 			const url = new URL(request.url);
 			const path = url.pathname;
 			const method = request.method;
+
+			// Health check (no auth, no rate limit)
+			if (path === '/health' && method === 'GET') {
+				return handleHealth(corsHeaders);
+			}
+
+			// Optional shared-secret authentication: if the API_SECRET secret
+			// is set, every request (except /health) must carry it
+			if (env.API_SECRET && request.headers.get('X-API-Secret') !== env.API_SECRET) {
+				return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders);
+			}
+
+			// Resolve which app (GitHub repo) this request targets
+			const app = resolveApp(url, env);
+			if (!app) {
+				return jsonResponse({ error: 'Unknown app' }, 404, corsHeaders);
+			}
 
 			// Extract device ID from query or body
 			let deviceID = url.searchParams.get('deviceID');
@@ -52,58 +64,61 @@ export default {
 				}
 			}
 
-			// Check rate limit (except for health check)
-			if (path !== '/health' && deviceID) {
-				const rateLimitResult = await rateLimiter.checkLimit(deviceID);
-				if (!rateLimitResult.allowed) {
-					return jsonResponse(
-						{
-							error: 'Rate limit exceeded',
-							retryAfter: rateLimitResult.retryAfter,
-						},
-						429,
-						corsHeaders
-					);
-				}
+			// Rate limit by device ID, falling back to client IP so
+			// anonymous requests can't bypass the limiter
+			const rateLimiter = new RateLimiter(env.FEEDBACK_CACHE, parseInt(env.RATE_LIMIT_PER_HOUR || '30'));
+			const limitID = deviceID || request.headers.get('CF-Connecting-IP') || 'anonymous';
+			const rateLimitResult = await rateLimiter.checkLimit(`${app.prefix}${limitID}`);
+			if (!rateLimitResult.allowed) {
+				return jsonResponse(
+					{
+						error: 'Rate limit exceeded',
+						retryAfter: rateLimitResult.retryAfter,
+					},
+					429,
+					corsHeaders
+				);
 			}
+
+			// Initialize services for this app's repo
+			const auth = new GitHubAuth(env, env.FEEDBACK_CACHE);
+			const github = new GitHubClient(auth.tokenProvider(app.owner, app.repo), app.owner, app.repo);
+			const cache = new CacheManager(env.FEEDBACK_CACHE);
+			const voteManager = new VoteManager(env.FEEDBACK_CACHE, github, app.prefix);
 
 			// Route handling
 			let response;
 
-			// Health check
-			if (path === '/health' && method === 'GET') {
-				response = await handleHealth();
-			}
 			// List feedback
-			else if (path === '/feedback/list' && method === 'GET') {
-				response = await handleListFeedback(url, github, cache, voteManager, deviceID);
+			if (path === '/feedback/list' && method === 'GET') {
+				response = await handleListFeedback(url, app, github, cache, voteManager, deviceID, corsHeaders);
 			}
 			// Create feedback
 			else if (path === '/feedback/submit' && method === 'POST') {
-				response = await handleSubmitFeedback(request, github, cache);
+				response = await handleSubmitFeedback(request, app, github, cache, corsHeaders);
 			}
 			// Vote on feedback
 			else if (path.match(/^\/feedback\/\d+\/vote$/) && method === 'POST') {
 				const issueNumber = parseInt(path.split('/')[2]);
-				response = await handleVote(request, issueNumber, github, voteManager);
+				response = await handleVote(request, issueNumber, voteManager, corsHeaders);
 			}
 			// Add comment
 			else if (path.match(/^\/feedback\/\d+\/comment$/) && method === 'POST') {
 				const issueNumber = parseInt(path.split('/')[2]);
-				response = await handleAddComment(request, issueNumber, github);
+				response = await handleAddComment(request, issueNumber, github, corsHeaders);
 			}
 			// Get issue details
 			else if (path.match(/^\/feedback\/\d+$/) && method === 'GET') {
 				const issueNumber = parseInt(path.split('/')[2]);
-				response = await handleGetIssue(url, issueNumber, github, cache, voteManager, deviceID);
+				response = await handleGetIssue(url, issueNumber, app, github, cache, voteManager, deviceID, corsHeaders);
 			}
 			// Get roadmap
 			else if (path === '/roadmap' && method === 'GET') {
-				response = await handleGetRoadmap(github, cache);
+				response = await handleGetRoadmap(app, github, cache, corsHeaders);
 			}
 			// Get changelog
 			else if (path === '/changelog' && method === 'GET') {
-				response = await handleGetChangelog(url, github, cache);
+				response = await handleGetChangelog(url, app, github, cache, corsHeaders);
 			}
 			// Not found
 			else {
@@ -126,13 +141,52 @@ export default {
 };
 
 /**
+ * Resolve the target app from the `?app=` parameter.
+ *
+ * Multi-tenant: define apps in wrangler.toml as a JSON var, e.g.
+ *   APPS = '{"myapp": {"owner": "you", "repo": "MyApp"}}'
+ *
+ * Single-tenant (and pre-multi-tenant deployments): requests without
+ * `?app=` use REPO_OWNER/REPO_NAME, with un-prefixed KV keys so existing
+ * cached data and votes keep working.
+ */
+function resolveApp(url, env) {
+	const appID = url.searchParams.get('app');
+
+	if (appID) {
+		// App IDs become KV key prefixes — keep them simple
+		if (!/^[a-zA-Z0-9_-]+$/.test(appID)) {
+			return null;
+		}
+		let apps = {};
+		try {
+			apps = env.APPS ? JSON.parse(env.APPS) : {};
+		} catch (e) {
+			console.error('Invalid APPS configuration JSON:', e);
+			return null;
+		}
+		const config = apps[appID];
+		if (!config || !config.owner || !config.repo) {
+			return null;
+		}
+		return { id: appID, owner: config.owner, repo: config.repo, prefix: `${appID}:` };
+	}
+
+	if (env.REPO_OWNER && env.REPO_NAME) {
+		return { id: null, owner: env.REPO_OWNER, repo: env.REPO_NAME, prefix: '' };
+	}
+
+	return null;
+}
+
+/**
  * Health check endpoint
  */
-async function handleHealth() {
+function handleHealth(corsHeaders) {
 	return jsonResponse(
 		{
 			status: 'ok',
-			version: '1.0.0',
+			version: '2.0.0',
 			timestamp: new Date().toISOString(),
 		},
 		200,
@@ -155,9 +209,9 @@ function stripMetadata(body) {
 }
 
 /**
- * Invalidate all feedback list cache entries
+ * Invalidate all feedback list cache entries for an app
  */
-async function invalidateFeedbackCache(cache) {
+async function invalidateFeedbackCache(cache, prefix) {
 	// Clear common cache keys for feedback lists
 	const statuses = ['all', 'open', 'closed', 'planned', 'in-progress', 'completed', 'released'];
 	const pages = [1, 2, 3]; // Clear first 3 pages
@@ -168,7 +222,7 @@ async function invalidateFeedbackCache(cache) {
 	for (const status of statuses) {
 		for (const page of pages) {
 			for (const perPage of perPages) {
-				const cacheKey = `feedback_list_${status}_${page}_${perPage}`;
+				const cacheKey = `feedback_list_${prefix}${status}_${page}_${perPage}`;
 				deletePromises.push(cache.delete(cacheKey));
 			}
 		}
@@ -181,7 +235,7 @@ async function invalidateFeedbackCache(cache) {
 /**
  * List feedback items (GitHub issues)
  */
-async function handleListFeedback(url, github, cache, voteManager, deviceID) {
+async function handleListFeedback(url, app, github, cache, voteManager, deviceID, corsHeaders) {
 	const status = url.searchParams.get('status') || 'all'; // open, closed, all, planned, in-progress, completed, released
 	const page = parseInt(url.searchParams.get('page') || '1');
 	const perPage = parseInt(url.searchParams.get('per_page') || '20');
@@ -201,7 +255,7 @@ async function handleListFeedback(url, github, cache, voteManager, deviceID) {
 	}
 
 	// Try cache first (but don't cache voting status)
-	const cacheKey = `feedback_list_${status}_${page}_${perPage}`;
+	const cacheKey = `feedback_list_${app.prefix}${status}_${page}_${perPage}`;
 	let issues = await cache.get(cacheKey);
 
 	// Skip cache if bustCache parameter is present or cache miss
@@ -218,7 +272,7 @@ async function handleListFeedback(url, github, cache, voteManager, deviceID) {
 			direction: 'desc',
 		});
 
-		// Cache for 2 minutes (reduced from 5 minutes)
+		// Cache for 2 minutes
 		await cache.set(cacheKey, issues, 120);
 	}
 
@@ -265,7 +319,7 @@ async function handleListFeedback(url, github, cache, voteManager, deviceID) {
 /**
  * Submit new feedback (create GitHub issue)
  */
-async function handleSubmitFeedback(request, github, cache) {
+async function handleSubmitFeedback(request, app, github, cache, corsHeaders) {
 	const body = await request.json();
 
 	// Validate input
@@ -280,7 +334,7 @@ async function handleSubmitFeedback(request, github, cache) {
 	if (metadata) {
 		issueBody += `\n\n---\n**Metadata:**\n`;
 		issueBody += `- App Version: ${metadata.appVersion || 'N/A'}\n`;
-		issueBody += `- iOS Version: ${metadata.iosVersion || 'N/A'}\n`;
+		issueBody += `- OS Version: ${metadata.iosVersion || 'N/A'}\n`;
 		issueBody += `- Device: ${metadata.deviceModel || 'N/A'}\n`;
 		issueBody += `- Device ID: ${deviceID.substring(0, 8)}...\n`;
 		issueBody += `- Submitted: ${new Date().toISOString()}\n`;
@@ -302,7 +356,7 @@ async function handleSubmitFeedback(request, github, cache) {
 	});
 
 	// Invalidate feedback list cache so new issue appears immediately
-	await invalidateFeedbackCache(cache);
+	await invalidateFeedbackCache(cache, app.prefix);
 
 	return jsonResponse(
 		{
@@ -316,9 +370,10 @@ async function handleSubmitFeedback(request, github, cache) {
 }
 
 /**
- * Vote on feedback (uses KV storage for tracking)
+ * Vote on feedback. The authoritative ledger lives in a bot-maintained
+ * GitHub comment; KV caches it for fast reads.
  */
-async function handleVote(request, issueNumber, github, voteManager) {
+async function handleVote(request, issueNumber, voteManager, corsHeaders) {
 	const body = await request.json();
 
 	if (!body.deviceID) {
@@ -327,21 +382,7 @@ async function handleVote(request, issueNumber, github, voteManager) {
 
 	const { deviceID } = body;
 
-	// Toggle vote in KV storage
 	const result = await voteManager.toggleVote(issueNumber, deviceID);
-
-	// Also add/remove GitHub reaction for visibility (optional)
-	try {
-		if (result.voted) {
-			await github.createReaction(issueNumber, '+1');
-		} else {
-			// Note: Can't easily remove specific reaction without ID
-			// GitHub reactions will accumulate but KV count is accurate
-		}
-	} catch (e) {
-		console.error('Failed to sync GitHub reaction:', e);
-		// Don't fail the request if GitHub reaction fails
-	}
 
 	return jsonResponse(
 		{
@@ -357,7 +398,7 @@ async function handleVote(request, issueNumber, github, voteManager) {
 /**
  * Add comment to feedback
  */
-async function handleAddComment(request, issueNumber, github) {
+async function handleAddComment(request, issueNumber, github, corsHeaders) {
 	const body = await request.json();
 
 	if (!body.deviceID || !body.comment) {
@@ -385,9 +426,9 @@ async function handleAddComment(request, issueNumber, github) {
 /**
  * Get issue details
  */
-async function handleGetIssue(url, issueNumber, github, cache, voteManager, deviceID) {
+async function handleGetIssue(url, issueNumber, app, github, cache, voteManager, deviceID, corsHeaders) {
 	// Try cache first
-	const cacheKey = `issue_${issueNumber}`;
+	const cacheKey = `issue_${app.prefix}${issueNumber}`;
 	const cached = await cache.get(cacheKey);
 
 	let issue;
@@ -399,12 +440,18 @@ async function handleGetIssue(url, issueNumber, github, cache, voteManager, devi
 		await cache.set(cacheKey, issue, 120);
 	}
 
-	// Get comments and vote data in parallel
-	const [comments, voteCount, hasVoted] = await Promise.all([
+	// Get comments and (cached) vote data in parallel
+	const [comments, kvVoteCount, kvHasVoted] = await Promise.all([
 		github.getComments(issueNumber),
 		voteManager.getVoteCount(issueNumber),
 		deviceID ? voteManager.hasVoted(issueNumber, deviceID) : Promise.resolve(false),
 	]);
+
+	// The comments we just fetched may contain the vote ledger — use it as
+	// the source of truth and refresh the KV cache (self-healing)
+	const synced = await voteManager.syncFromComments(issueNumber, comments, deviceID);
+	const voteCount = synced ? synced.voteCount : kvVoteCount;
+	const hasVoted = synced ? synced.hasVoted : kvHasVoted;
 
 	// Determine status from labels or issue state
 	const statusLabel = issue.labels.find((l) => l.name.startsWith('status:'));
@@ -421,12 +468,14 @@ async function handleGetIssue(url, issueNumber, github, cache, voteManager, devi
 		createdAt: issue.created_at,
 		updatedAt: issue.updated_at,
 		url: issue.html_url,
-		comments: comments.map((c) => ({
-			id: c.id,
-			body: c.body,
-			createdAt: c.created_at,
-			author: c.user.login,
-		})),
+		comments: comments
+			.filter((c) => !VoteManager.isLedgerComment(c))
+			.map((c) => ({
+				id: c.id,
+				body: c.body,
+				createdAt: c.created_at,
+				author: c.user.login,
+			})),
 	};
 
 	return jsonResponse(response, 200, corsHeaders);
@@ -435,9 +484,9 @@ async function handleGetIssue(url, issueNumber, github, cache, voteManager, devi
 /**
  * Get product roadmap (milestones)
  */
-async function handleGetRoadmap(github, cache) {
+async function handleGetRoadmap(app, github, cache, corsHeaders) {
 	// Try cache first
-	const cacheKey = 'roadmap';
+	const cacheKey = `${app.prefix}roadmap`;
 	const cached = await cache.get(cacheKey);
 	if (cached) {
 		return jsonResponse(cached, 200, corsHeaders);
@@ -480,11 +529,11 @@ async function handleGetRoadmap(github, cache) {
 /**
  * Get changelog (releases)
  */
-async function handleGetChangelog(url, github, cache) {
+async function handleGetChangelog(url, app, github, cache, corsHeaders) {
 	const version = url.searchParams.get('version');
 
 	// Try cache first
-	const cacheKey = version ? `changelog_${version}` : 'changelog_all';
+	const cacheKey = version ? `${app.prefix}changelog_${version}` : `${app.prefix}changelog_all`;
 	const cached = await cache.get(cacheKey);
 	if (cached) {
 		return jsonResponse(cached, 200, corsHeaders);

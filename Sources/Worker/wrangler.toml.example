@@ -21,12 +21,20 @@ preview_id = "YOUR_KV_PREVIEW_NAMESPACE_ID"
 # CONFIGURATION - Customize for your app
 # ============================================
 [vars]
-# GitHub repository to store feedback (as GitHub Issues)
+# Default GitHub repository (used when requests have no ?app= parameter)
 REPO_OWNER = "your-github-username"
 REPO_NAME = "your-repo-name"
 
-# Rate limiting: requests per device per hour
+# Rate limiting: requests per device (or IP) per hour
 RATE_LIMIT_PER_HOUR = "100"
+
+# Optional: restrict CORS to a specific origin (default: "*")
+# ALLOWED_ORIGIN = "https://yourdomain.com"
+
+# Optional: serve multiple apps from this one worker.
+# Each key is an app ID your clients send as ?app=<id>
+# (in Swift: IndieFeedbackView(workerURL:..., appID: "myapp")).
+# APPS = '{"myapp": {"owner": "your-github-username", "repo": "MyApp"}, "otherapp": {"owner": "your-github-username", "repo": "OtherApp"}}'
 
 # ============================================
 # Environment-specific configurations
@@ -41,8 +49,17 @@ name = "your-app-feedback-staging"
 # ============================================
 # Secrets (set via: wrangler secret put SECRET_NAME)
 # ============================================
-# Required:
-# - GITHUB_TOKEN: GitHub Personal Access Token with 'repo' scope
+# GitHub credentials — choose ONE mode:
+#
+# Mode 1: GitHub App (recommended — never needs renewal)
+# - GITHUB_APP_ID: your App's ID (App settings page)
+# - GITHUB_APP_PRIVATE_KEY: the App's private key, converted to PKCS#8:
+#     openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt -in app.pem -out app-pkcs8.pem
+#     wrangler secret put GITHUB_APP_PRIVATE_KEY < app-pkcs8.pem
+#
+# Mode 2: Personal Access Token (simpler, but classic tokens are broad-scoped)
+# - GITHUB_TOKEN: PAT with 'repo' scope (takes precedence over App auth if both set)
 #
 # Optional:
-# - API_SECRET: Secret for additional app authentication
+# - API_SECRET: shared secret; when set, clients must send it in the
+#   X-API-Secret header (in Swift: apiSecret parameter)

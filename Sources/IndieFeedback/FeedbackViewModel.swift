@@ -29,6 +29,8 @@ class FeedbackViewModel: ObservableObject {
 
     private let workerURL: String
     private let deviceID: String
+    private let appID: String?
+    private let apiSecret: String?
 
     // MARK: - Task Management
 
@@ -37,11 +39,45 @@ class FeedbackViewModel: ObservableObject {
     // MARK: - Initialization
 
     /// Creates a FeedbackViewModel.
-    /// - Parameter workerURL: Optional custom worker URL. If nil, uses FeedbackConfiguration.shared.workerURL
-    init(workerURL: String? = nil) {
+    /// - Parameters:
+    ///   - workerURL: Optional custom worker URL. If nil, uses FeedbackConfiguration.shared.workerURL
+    ///   - appID: App identifier for multi-tenant workers. If nil, uses FeedbackConfiguration.shared.appID
+    ///   - apiSecret: Shared secret for the worker. If nil, uses FeedbackConfiguration.shared.apiSecret
+    init(workerURL: String? = nil, appID: String? = nil, apiSecret: String? = nil) {
         self.workerURL = workerURL ?? FeedbackConfiguration.shared.workerURL
+        self.appID = appID ?? FeedbackConfiguration.shared.appID
+        self.apiSecret = apiSecret ?? FeedbackConfiguration.shared.apiSecret
         // Use persistent UUID from Keychain (survives app reinstalls)
         self.deviceID = KeychainHelper.shared.getOrCreateDeviceUUID()
+    }
+
+    // MARK: - Request Building
+
+    /// Builds an endpoint URL, appending deviceID and multi-tenant app parameters as needed.
+    private func endpointURL(_ path: String, includeDevice: Bool = false) -> URL? {
+        var params: [String] = []
+        if includeDevice {
+            params.append("deviceID=\(deviceID)")
+        }
+        if let appID = appID {
+            params.append("app=\(appID)")
+        }
+        let query = params.isEmpty ? "" : "?" + params.joined(separator: "&")
+        return URL(string: "\(workerURL)\(path)\(query)")
+    }
+
+    /// Builds a URLRequest carrying the shared secret header when configured.
+    private func authorizedRequest(url: URL, method: String = "GET", body: Data? = nil) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if let body = body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        if let apiSecret = apiSecret {
+            request.setValue(apiSecret, forHTTPHeaderField: "X-API-Secret")
+        }
+        return request
     }
 
     // MARK: - Device Info
@@ -87,6 +123,10 @@ class FeedbackViewModel: ObservableObject {
                     urlString += "&bustCache=1"
                 }
 
+                if let appID = appID {
+                    urlString += "&app=\(appID)"
+                }
+
                 print("🌐 [FeedbackVM] Request URL: \(urlString)")
 
                 guard let url = URL(string: urlString) else {
@@ -96,7 +136,7 @@ class FeedbackViewModel: ObservableObject {
                 // Check for cancellation before making request
                 try Task.checkCancellation()
 
-                let (data, response) = try await URLSession.shared.data(from: url)
+                let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url: url))
 
                 // Check for cancellation after network request
                 try Task.checkCancellation()
@@ -153,7 +193,7 @@ class FeedbackViewModel: ObservableObject {
     // MARK: - Submit Feedback
 
     func submitFeedback(type: FeedbackType, title: String, description: String) async -> Result<Int, Error> {
-        guard let url = URL(string: "\(workerURL)/feedback/submit") else {
+        guard let url = endpointURL("/feedback/submit") else {
             return .failure(FeedbackError.invalidURL)
         }
 
@@ -166,10 +206,7 @@ class FeedbackViewModel: ObservableObject {
         )
 
         do {
-            var urlRequest = URLRequest(url: url)
-            urlRequest.httpMethod = "POST"
-            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            urlRequest.httpBody = try JSONEncoder.feedbackEncoder.encode(request)
+            let urlRequest = authorizedRequest(url: url, method: "POST", body: try JSONEncoder.feedbackEncoder.encode(request))
 
             // Debug: Print request body
             if let jsonString = String(data: urlRequest.httpBody ?? Data(), encoding: .utf8) {
@@ -205,17 +242,14 @@ class FeedbackViewModel: ObservableObject {
     // MARK: - Vote on Feedback
 
     func toggleVote(for feedbackItem: FeedbackItem) async {
-        guard let url = URL(string: "\(workerURL)/feedback/\(feedbackItem.id)/vote") else {
+        guard let url = endpointURL("/feedback/\(feedbackItem.id)/vote") else {
             return
         }
 
-        let requestBody = ["deviceID": deviceID, "reaction": "+1"]
+        let requestBody = ["deviceID": deviceID]
 
         do {
-            var urlRequest = URLRequest(url: url)
-            urlRequest.httpMethod = "POST"
-            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            urlRequest.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
+            let urlRequest = authorizedRequest(url: url, method: "POST", body: try JSONSerialization.data(withJSONObject: requestBody))
 
             let (data, response) = try await URLSession.shared.data(for: urlRequest)
 
@@ -252,17 +286,14 @@ class FeedbackViewModel: ObservableObject {
     // MARK: - Add Comment
 
     func addComment(to feedbackItem: FeedbackItem, comment: String) async -> Result<Void, Error> {
-        guard let url = URL(string: "\(workerURL)/feedback/\(feedbackItem.id)/comment") else {
+        guard let url = endpointURL("/feedback/\(feedbackItem.id)/comment") else {
             return .failure(FeedbackError.invalidURL)
         }
 
         let requestBody = ["deviceID": deviceID, "comment": comment]
 
         do {
-            var urlRequest = URLRequest(url: url)
-            urlRequest.httpMethod = "POST"
-            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            urlRequest.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
+            let urlRequest = authorizedRequest(url: url, method: "POST", body: try JSONSerialization.data(withJSONObject: requestBody))
 
             let (data, response) = try await URLSession.shared.data(for: urlRequest)
 
@@ -291,11 +322,11 @@ class FeedbackViewModel: ObservableObject {
         await MainActor.run { isLoading = true }
 
         do {
-            guard let url = URL(string: "\(workerURL)/roadmap?deviceID=\(deviceID)") else {
+            guard let url = endpointURL("/roadmap", includeDevice: true) else {
                 throw FeedbackError.invalidURL
             }
 
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url: url))
 
             guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
                 throw FeedbackError.invalidResponse
@@ -320,11 +351,11 @@ class FeedbackViewModel: ObservableObject {
 
     func fetchChangelog() async {
         do {
-            guard let url = URL(string: "\(workerURL)/changelog") else {
+            guard let url = endpointURL("/changelog") else {
                 throw FeedbackError.invalidURL
             }
 
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url: url))
 
             guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
                 throw FeedbackError.invalidResponse
@@ -367,11 +398,11 @@ class FeedbackViewModel: ObservableObject {
 
     func fetchFeedbackDetail(issueNumber: Int) async -> FeedbackItem? {
         do {
-            guard let url = URL(string: "\(workerURL)/feedback/\(issueNumber)?deviceID=\(deviceID)") else {
+            guard let url = endpointURL("/feedback/\(issueNumber)", includeDevice: true) else {
                 throw FeedbackError.invalidURL
             }
 
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url: url))
 
             guard let httpResponse = response as? HTTPURLResponse else {
                 throw FeedbackError.invalidResponse

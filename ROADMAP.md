@@ -2,34 +2,34 @@
 
 The direction for IndieFeedback: keep the zero-cost, no-database promise while making the system easier to run across a whole portfolio of apps and safer to deploy publicly.
 
-## 1. Core improvements
+## 1. Core improvements — ✅ done
 
 These benefit everyone — single-app users and multi-app portfolios alike.
 
-### GitHub App authentication (no more token renewal)
+### GitHub App authentication (no more token renewal) — ✅
 Replace the personal access token with a GitHub App:
 - The App's private key **never expires** — no more periodic token renewal.
 - Permission is scoped to **Issues: Read & Write** on only the repos you choose.
 - The Worker signs a short-lived JWT (WebCrypto, no dependencies) and mints 1-hour installation tokens on demand, cached in KV for ~55 minutes.
 - Feedback is created by a clean bot identity (e.g. `indiefeedback[bot]`) instead of a personal account.
 
-### Multi-tenant Worker (one deployment, many apps)
-Today each app needs its own Worker deployment with its own `wrangler.toml`. Instead:
+### Multi-tenant Worker (one deployment, many apps) — ✅
+Each app used to need its own Worker deployment with its own `wrangler.toml`. Now:
 - One Worker serves all apps via an `app` parameter (e.g. `?app=myapp`).
 - Each app maps to a `REPO_OWNER`/`REPO_NAME` pair in configuration.
 - Adding an app to your portfolio becomes a config line, not a new deployment.
 - Pairs naturally with the GitHub App: install it once across all your feedback repos.
 
-### Votes stored in GitHub as the source of truth
-Vote data currently lives only in Cloudflare KV, split from the feedback itself:
-- Move the authoritative vote ledger into GitHub (e.g. a Worker-maintained comment or hidden metadata block on each issue).
-- Keep KV as a cache for fast reads and per-device dedup.
+### Votes stored in GitHub as the source of truth — ✅
+Vote data used to live only in Cloudflare KV, split from the feedback itself. Now:
+- The authoritative vote ledger is a Worker-maintained comment on each issue (anonymized device hashes).
+- KV is a write-through cache for fast reads and per-device dedup, self-healing from the ledger.
 - One system owns all the data; losing the KV namespace no longer loses votes.
 
-### Security hardening
-- Rate-limit by IP when no `deviceID` is provided (currently a bypass).
-- Support the `API_SECRET` shared-secret header so only your apps can hit the Worker.
-- Tighten CORS defaults and document the trade-offs.
+### Security hardening — ✅
+- Rate-limiting falls back to client IP when no `deviceID` is provided.
+- The `API_SECRET` shared-secret header (Swift: `apiSecret`) restricts the Worker to your apps.
+- CORS is restrictable via the `ALLOWED_ORIGIN` var.
 
 ## 2. Open-source hygiene — ✅ done
 

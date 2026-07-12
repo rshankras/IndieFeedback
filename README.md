@@ -22,7 +22,8 @@ A zero-cost, GitHub-powered feedback system for iOS and macOS apps. Collect bug 
 1. **App** sends feedback to your Cloudflare Worker
 2. **Worker** proxies requests to GitHub Issues API
 3. **GitHub** stores feedback as issues with labels
-4. **Votes** are tracked per device using Cloudflare KV
+4. **Votes** live in a bot-maintained ledger comment on each issue (anonymized device hashes) — GitHub is the source of truth, Cloudflare KV caches counts for speed
+5. **One worker can serve your whole portfolio** — map multiple apps to repos and route with an `appID`
 
 ## Quick Start
 
@@ -53,9 +54,16 @@ A zero-cost, GitHub-powered feedback system for iOS and macOS apps. Collect bug 
    REPO_NAME = "your-repo-name"
    ```
 
-5. Create a [GitHub Personal Access Token](https://github.com/settings/tokens/new) with `repo` scope
+5. Set up GitHub credentials — two options:
 
-6. Add the token as a secret:
+   **GitHub App (recommended)**: never needs renewal, scoped to just your feedback repos. Create an App with Issues read/write permission, install it on your repo, then:
+   ```bash
+   wrangler secret put GITHUB_APP_ID
+   wrangler secret put GITHUB_APP_PRIVATE_KEY < app-pkcs8.pem
+   ```
+   See [Sources/Worker/SETUP.md](Sources/Worker/SETUP.md) for the full walkthrough (including the one-line key conversion).
+
+   **Personal Access Token (simpler)**: create a [classic token](https://github.com/settings/tokens/new) with `repo` scope, then:
    ```bash
    wrangler secret put GITHUB_TOKEN
    # Paste your token when prompted
@@ -252,12 +260,33 @@ The repository includes example apps demonstrating all components:
 
 Both examples show how to combine multiple components together. Run them to see the features in action.
 
+## One Worker, Many Apps
+
+If you ship several apps, you don't need a worker deployment per app. Map app IDs to repos in `wrangler.toml`:
+
+```toml
+APPS = '{"myapp": {"owner": "you", "repo": "MyApp"}, "otherapp": {"owner": "you", "repo": "OtherApp"}}'
+```
+
+Then pass the ID from each app:
+
+```swift
+IndieFeedbackView(
+    workerURL: "https://feedback.your-subdomain.workers.dev",
+    appID: "myapp"
+)
+```
+
+Adding a new app to your portfolio becomes a config line plus a redeploy. Requests without an `appID` fall back to the worker's `REPO_OWNER`/`REPO_NAME`, so existing single-app setups keep working unchanged.
+
 ## Configuration Options
 
 ```swift
 IndieFeedbackView(
-    workerURL: String,  // Required: Your Cloudflare Worker URL
-    appName: String?    // Optional: App name for Keychain storage
+    workerURL: String,   // Required: Your Cloudflare Worker URL
+    appName: String?,    // Optional: App name for Keychain storage
+    appID: String?,      // Optional: app ID for multi-tenant workers (?app=)
+    apiSecret: String?   // Optional: shared secret (X-API-Secret header)
 )
 ```
 
@@ -279,15 +308,16 @@ For most indie apps, you'll never exceed the free tiers.
 
 - No user accounts required
 - Device ID stored locally in Keychain (for vote tracking only)
+- Votes are recorded in GitHub as SHA-256 hashes of the device ID — nothing identifying appears in your repo
 - No personal data collected
 - All data stored in your own GitHub repository
 
 ## Troubleshooting
 
 ### Worker returns 401 Unauthorized
-- Verify your GitHub token has `repo` scope
-- Check the token is correctly set: `wrangler secret list`
-- Ensure the token has access to the target repository
+- PAT mode: verify your GitHub token has `repo` scope and is set (`wrangler secret list`)
+- GitHub App mode: verify the App is installed on the target repo, and that the private key was converted to PKCS#8 (see `Sources/Worker/SETUP.md`)
+- If the response says `Unauthorized` with no GitHub error, your worker has `API_SECRET` set — pass the same value as `apiSecret` in the Swift client
 
 ### Votes not persisting
 - Verify KV namespaces are created and bound in `wrangler.toml`

@@ -48,18 +48,22 @@ public struct IndieFeedbackView: View {
     /// - Parameters:
     ///   - workerURL: Your Cloudflare Worker URL (e.g., "https://myapp-feedback.workers.dev")
     ///   - appName: Your app's name for Keychain storage (defaults to bundle name)
-    public init(workerURL: String, appName: String? = nil) {
+    ///   - appID: App identifier for multi-tenant workers (sent as `?app=`); nil for single-app workers
+    ///   - apiSecret: Shared secret sent as the `X-API-Secret` header, if your worker requires one
+    public init(workerURL: String, appName: String? = nil, appID: String? = nil, apiSecret: String? = nil) {
         let resolvedAppName = appName ?? Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "App"
         self.appName = resolvedAppName
 
         // Configure the shared configuration
         FeedbackConfiguration.shared.configure(
             workerURL: workerURL,
-            appName: resolvedAppName
+            appName: resolvedAppName,
+            appID: appID,
+            apiSecret: apiSecret
         )
 
         // Initialize view model
-        _viewModel = StateObject(wrappedValue: FeedbackViewModel(workerURL: workerURL))
+        _viewModel = StateObject(wrappedValue: FeedbackViewModel(workerURL: workerURL, appID: appID, apiSecret: apiSecret))
     }
 
     enum FeedbackTypeFilter: String, CaseIterable {

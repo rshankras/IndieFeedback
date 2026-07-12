@@ -63,28 +63,77 @@ id = "abc123..."  # Use the ID from above
 preview_id = "xyz789..."  # Use the preview ID
 ```
 
-## Step 5: Create GitHub Personal Access Token
+## Step 5: Set Up GitHub Credentials
+
+Choose **one** of these two modes.
+
+### Option A: GitHub App (recommended)
+
+A GitHub App's private key never expires — the worker mints its own
+short-lived tokens from it, so you never renew anything. The credential
+can also only touch issues on repos where you install the App.
+
+1. Visit [GitHub Settings → Developer settings → GitHub Apps](https://github.com/settings/apps) → "New GitHub App"
+2. Name: "IndieFeedback Worker" (any unique name works); Homepage URL: your repo URL
+3. Uncheck **Webhook → Active** (not needed)
+4. Permissions → Repository permissions → **Issues: Read and write**
+5. "Where can this GitHub App be installed?" → **Only on this account**
+6. Create the App, note its **App ID** (shown at the top of its settings page)
+7. Scroll to **Private keys** → "Generate a private key" — a `.pem` file downloads
+8. Convert the key to PKCS#8 (required by the worker's WebCrypto signer):
+   ```bash
+   openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt \
+     -in ~/Downloads/your-app.*.private-key.pem -out app-pkcs8.pem
+   ```
+9. Install the App: App settings → **Install App** → choose your account →
+   select your feedback repo(s)
+10. Set the secrets:
+    ```bash
+    npx wrangler secret put GITHUB_APP_ID
+    # Enter the App ID number
+
+    npx wrangler secret put GITHUB_APP_PRIVATE_KEY < app-pkcs8.pem
+
+    # Then delete the local key files
+    rm app-pkcs8.pem ~/Downloads/your-app.*.private-key.pem
+    ```
+
+### Option B: Personal Access Token (simpler)
 
 1. Visit [GitHub Settings → Developer Settings → Personal Access Tokens](https://github.com/settings/tokens)
 2. Click "Generate new token" → "Generate new token (classic)"
-3. Give it a name: "IndieFeedback Worker"
-4. Select scopes:
-   - ✅ `repo` (if private repo) or `public_repo` (if public)
-   - ✅ `write:discussion` (if using Discussions)
-5. Click "Generate token"
-6. **Copy the token immediately** (you won't see it again!)
+3. Give it a name: "IndieFeedback Worker"; Expiration: **No expiration** (or set a renewal reminder)
+4. Select scopes: ✅ `repo` (if private repo) or `public_repo` (if public)
+5. Click "Generate token" and **copy it immediately** (you won't see it again!)
+6. Set the secret:
+   ```bash
+   npx wrangler secret put GITHUB_TOKEN
+   # Paste your token when prompted
+   ```
 
-## Step 6: Set Secrets
+> Tip: classic tokens grant access to *all* your repos. For a smaller blast
+> radius, create the token on a machine account that only collaborates on
+> your feedback repos — or use Option A, which has neither problem.
+
+## Step 6: Optional Secrets and Multi-App Setup
 
 ```bash
-# Set GitHub token
-npx wrangler secret put GITHUB_TOKEN
-# Paste your token when prompted
-
-# Optional: Set API secret for app authentication
+# Optional: require a shared secret from your apps
 npx wrangler secret put API_SECRET
 # Enter a random string (e.g., generated with: openssl rand -base64 32)
+# Your apps pass it via IndieFeedbackView(..., apiSecret: "...")
 ```
+
+To serve several apps from this single worker, map app IDs to repos in
+`wrangler.toml`:
+
+```toml
+APPS = '{"myapp": {"owner": "you", "repo": "MyApp"}, "otherapp": {"owner": "you", "repo": "OtherApp"}}'
+```
+
+Each app then passes its ID from Swift: `IndieFeedbackView(workerURL: ..., appID: "myapp")`.
+Requests without an app ID fall back to `REPO_OWNER`/`REPO_NAME`.
+With GitHub App auth, just install the App on every feedback repo.
 
 ## Step 7: Test Locally
 

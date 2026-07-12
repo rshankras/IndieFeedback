@@ -4,11 +4,19 @@
  */
 
 export class GitHubClient {
-	constructor(token, owner, repo) {
-		this.token = token;
+	/**
+	 * @param auth - a token string, or an async function returning a token
+	 *               (see GitHubAuth.tokenProvider for GitHub App support)
+	 */
+	constructor(auth, owner, repo) {
+		this.auth = auth;
 		this.owner = owner;
 		this.repo = repo;
 		this.baseUrl = 'https://api.github.com';
+	}
+
+	async getToken() {
+		return typeof this.auth === 'function' ? await this.auth() : this.auth;
 	}
 
 	/**
@@ -17,7 +25,7 @@ export class GitHubClient {
 	async request(endpoint, options = {}) {
 		const url = `${this.baseUrl}${endpoint}`;
 		const headers = {
-			Authorization: `Bearer ${this.token}`,
+			Authorization: `Bearer ${await this.getToken()}`,
 			Accept: 'application/vnd.github.v3+json',
 			'User-Agent': 'IndieFeedback-Worker',
 			...options.headers,
@@ -132,7 +140,7 @@ export class GitHubClient {
 			{
 				method: 'DELETE',
 				headers: {
-					Authorization: `Bearer ${this.token}`,
+					Authorization: `Bearer ${await this.getToken()}`,
 					Accept: 'application/vnd.github.squirrel-girl-preview+json',
 				},
 			}
@@ -154,6 +162,16 @@ export class GitHubClient {
 	async createComment(issueNumber, body) {
 		return this.request(`/repos/${this.owner}/${this.repo}/issues/${issueNumber}/comments`, {
 			method: 'POST',
+			body: JSON.stringify({ body }),
+		});
+	}
+
+	/**
+	 * Update an existing comment
+	 */
+	async updateComment(commentId, body) {
+		return this.request(`/repos/${this.owner}/${this.repo}/issues/comments/${commentId}`, {
+			method: 'PATCH',
 			body: JSON.stringify({ body }),
 		});
 	}
