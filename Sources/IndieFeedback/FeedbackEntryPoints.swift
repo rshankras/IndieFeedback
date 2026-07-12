@@ -131,25 +131,31 @@ public struct FeedbackSettingsRow: View {
     let appID: String?
     let apiSecret: String?
     let label: String
+    let onPresent: (() -> Void)?
 
     @State private var showingBoard = false
 
+    /// - Parameter onPresent: called when the row is tapped, before the
+    ///   board is presented — a hook for analytics or state updates.
     public init(
         workerURL: String,
         appName: String? = nil,
         appID: String? = nil,
         apiSecret: String? = nil,
-        label: String = "Send Feedback"
+        label: String = "Send Feedback",
+        onPresent: (() -> Void)? = nil
     ) {
         self.workerURL = workerURL
         self.appName = appName
         self.appID = appID
         self.apiSecret = apiSecret
         self.label = label
+        self.onPresent = onPresent
     }
 
     public var body: some View {
         Button {
+            onPresent?()
             showingBoard = true
         } label: {
             Label(label, systemImage: "bubble.left.and.bubble.right")
