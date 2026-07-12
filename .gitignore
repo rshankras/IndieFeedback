@@ -17,3 +17,6 @@ Sources/Worker/.wrangler/
 # Private Worker configs (use wrangler.toml.example as the template)
 Sources/Worker/wrangler.toml
 Sources/Worker/wrangler-*.toml
+
+# Never commit keys
+*.pem

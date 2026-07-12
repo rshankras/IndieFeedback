@@ -90,7 +90,7 @@ A zero-cost, GitHub-powered feedback system for iOS and macOS apps. Collect bug 
 Add to your `Package.swift`:
 ```swift
 dependencies: [
-    .package(url: "https://github.com/rshankras/IndieFeedback", from: "1.1.0")
+    .package(url: "https://github.com/rshankras/IndieFeedback", from: "1.2.0")
 ]
 ```
 
