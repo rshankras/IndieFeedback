@@ -93,6 +93,10 @@ export default {
 			if (path === '/feedback/list' && method === 'GET') {
 				response = await handleListFeedback(url, app, github, cache, voteManager, deviceID, corsHeaders);
 			}
+			// Search feedback (duplicate detection while composing)
+			else if (path === '/feedback/search' && method === 'GET') {
+				response = await handleSearchFeedback(url, app, github, cache, voteManager, deviceID, corsHeaders);
+			}
 			// Create feedback
 			else if (path === '/feedback/submit' && method === 'POST') {
 				response = await handleSubmitFeedback(request, app, github, cache, corsHeaders);
@@ -186,7 +190,7 @@ function handleHealth(corsHeaders) {
 	return jsonResponse(
 		{
 			status: 'ok',
-			version: '2.0.0',
+			version: '2.1.0',
 			timestamp: new Date().toISOString(),
 		},
 		200,
@@ -286,25 +290,7 @@ async function handleListFeedback(url, app, github, cache, voteManager, deviceID
 	]);
 
 	// Build response with vote data (strip metadata from description)
-	const items = issues.map((issue) => {
-		// Determine status from labels or issue state
-		const statusLabel = issue.labels.find((l) => l.name.startsWith('status:'));
-		const status = statusLabel ? statusLabel.name.replace('status:', '') : issue.state;
-
-		return {
-			id: issue.number,
-			title: issue.title,
-			description: stripMetadata(issue.body),
-			type: issue.labels.find((l) => l.name === 'bug') ? 'bug' : 'feature',
-			status: status,
-			votes: voteCounts[issue.number] || 0,
-			hasVoted: voteStatus[issue.number] || false,
-			createdAt: issue.created_at,
-			updatedAt: issue.updated_at,
-			url: issue.html_url,
-			commentCount: issue.comments,
-		};
-	});
+	const items = issues.map((issue) => issueToItem(issue, voteCounts[issue.number], voteStatus[issue.number]));
 
 	const response = {
 		items,
@@ -314,6 +300,60 @@ async function handleListFeedback(url, app, github, cache, voteManager, deviceID
 	};
 
 	return jsonResponse(response, 200, corsHeaders);
+}
+
+/**
+ * Map a GitHub issue to the API item shape
+ */
+function issueToItem(issue, votes, hasVoted) {
+	// Determine status from labels or issue state
+	const statusLabel = issue.labels.find((l) => l.name.startsWith('status:'));
+	const status = statusLabel ? statusLabel.name.replace('status:', '') : issue.state;
+
+	return {
+		id: issue.number,
+		title: issue.title,
+		description: stripMetadata(issue.body),
+		type: issue.labels.find((l) => l.name === 'bug') ? 'bug' : 'feature',
+		status: status,
+		votes: votes || 0,
+		hasVoted: hasVoted || false,
+		createdAt: issue.created_at,
+		updatedAt: issue.updated_at,
+		url: issue.html_url,
+		commentCount: issue.comments,
+	};
+}
+
+/**
+ * Search feedback by text — used by the app for duplicate detection while
+ * the user is typing ("this already exists — vote instead").
+ * Results are capped small and cached briefly: the GitHub search API has
+ * its own tight rate limit (~30 req/min).
+ */
+async function handleSearchFeedback(url, app, github, cache, voteManager, deviceID, corsHeaders) {
+	const q = (url.searchParams.get('q') || '').trim();
+	const empty = { items: [], totalCount: 0, page: 1, perPage: 5 };
+	if (q.length < 3 || q.length > 256) {
+		return jsonResponse(empty, 200, corsHeaders);
+	}
+
+	const cacheKey = `search_${app.prefix}${q.toLowerCase()}`;
+	let issues = await cache.get(cacheKey);
+	if (!issues) {
+		const result = await github.searchIssues(`${q} label:user-feedback`);
+		issues = (result.items || []).slice(0, 5);
+		await cache.set(cacheKey, issues, 60);
+	}
+
+	const issueNumbers = issues.map((i) => i.number);
+	const [voteCounts, voteStatus] = await Promise.all([
+		voteManager.getBatchVoteCounts(issueNumbers),
+		deviceID ? voteManager.getBatchVoteStatus(issueNumbers, deviceID) : Promise.resolve({}),
+	]);
+
+	const items = issues.map((issue) => issueToItem(issue, voteCounts[issue.number], voteStatus[issue.number]));
+	return jsonResponse({ items, totalCount: items.length, page: 1, perPage: 5 }, 200, corsHeaders);
 }
 
 /**

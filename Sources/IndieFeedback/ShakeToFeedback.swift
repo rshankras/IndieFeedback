@@ -54,11 +54,14 @@ extension View {
 
 // MARK: - Shake To Feedback Modifier
 
+/// Shake (iOS) / ⌘⇧F (macOS) → posts the shared feedback-request
+/// notification; presentation is handled by the included feedbackSheet
+/// listener, so FeedbackCommands and other triggers share one sheet.
 struct ShakeToFeedbackModifier: ViewModifier {
     let workerURL: String
     let appName: String?
-
-    @State private var showingFeedback = false
+    let appID: String?
+    let apiSecret: String?
 
     func body(content: Content) -> some View {
         #if os(iOS)
@@ -66,24 +69,19 @@ struct ShakeToFeedbackModifier: ViewModifier {
             .onShake {
                 let generator = UIImpactFeedbackGenerator(style: .medium)
                 generator.impactOccurred()
-                showingFeedback = true
+                FeedbackCenter.present()
             }
-            .sheet(isPresented: $showingFeedback) {
-                AddFeedbackView(viewModel: FeedbackViewModel(workerURL: workerURL))
-            }
+            .feedbackSheet(workerURL: workerURL, appID: appID, apiSecret: apiSecret)
         #elseif os(macOS)
         content
             .background(
                 Button("") {
-                    showingFeedback = true
+                    FeedbackCenter.present()
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .hidden()
             )
-            .sheet(isPresented: $showingFeedback) {
-                AddFeedbackView(viewModel: FeedbackViewModel(workerURL: workerURL))
-                    .frame(minWidth: 400, minHeight: 350)
-            }
+            .feedbackSheet(workerURL: workerURL, appID: appID, apiSecret: apiSecret)
         #endif
     }
 }
@@ -105,8 +103,10 @@ public extension View {
     /// - Parameters:
     ///   - workerURL: Your Cloudflare Worker URL
     ///   - appName: Optional app name for Keychain storage
+    ///   - appID: App identifier for multi-tenant workers
+    ///   - apiSecret: Shared secret, if your worker requires one
     /// - Returns: A view with shake-to-feedback enabled
-    func shakeToFeedback(workerURL: String, appName: String? = nil) -> some View {
-        self.modifier(ShakeToFeedbackModifier(workerURL: workerURL, appName: appName))
+    func shakeToFeedback(workerURL: String, appName: String? = nil, appID: String? = nil, apiSecret: String? = nil) -> some View {
+        self.modifier(ShakeToFeedbackModifier(workerURL: workerURL, appName: appName, appID: appID, apiSecret: apiSecret))
     }
 }

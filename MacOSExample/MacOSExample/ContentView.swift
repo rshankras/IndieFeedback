@@ -35,6 +35,8 @@ struct ContentView: View {
             title: "Enjoying the app?",
             message: "We'd love to hear your feedback!"
         )
+        // Celebrates when feedback this user voted for ships
+        .feedbackShippedToast(workerURL: workerURL)
     }
 }
 

@@ -58,6 +58,21 @@ enum FeedbackType: String, Codable, CaseIterable {
     }
 }
 
+extension FeedbackType {
+    /// Lightweight heuristic used by the compose view to pre-select the type.
+    /// The user can always override with one tap.
+    static func infer(from text: String) -> FeedbackType {
+        let lowered = text.lowercased()
+        let bugSignals = [
+            "crash", "bug", "broken", "error", "fail", "wrong",
+            "doesn't work", "does not work", "doesnt work", "not working",
+            "freeze", "frozen", "stuck", "glitch", "can't", "cannot",
+            "problem", "slow", "lag", "blank screen"
+        ]
+        return bugSignals.contains(where: lowered.contains) ? .bug : .feature
+    }
+}
+
 // MARK: - Feedback Status
 
 enum FeedbackStatus: String, Codable, CaseIterable {

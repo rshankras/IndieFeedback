@@ -174,6 +174,35 @@ Button styles:
 - `.expanded` - Expands on hover (macOS)
 - `.labeled("Text")` - Icon with custom text
 
+### Help Menu (macOS) and Settings Row
+
+Meet users where they already look. On the Mac, feedback belongs in the Help menu:
+
+```swift
+@main
+struct MyApp: App {
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .feedbackSheet(workerURL: "https://your-worker.workers.dev")
+        }
+        .commands {
+            FeedbackCommands()   // Help → Send Feedback…
+        }
+    }
+}
+```
+
+And in your Settings screen, drop in a ready-made row that opens the full feedback board:
+
+```swift
+Section("Support") {
+    FeedbackSettingsRow(workerURL: "https://your-worker.workers.dev")
+}
+```
+
+You can also trigger the composer programmatically from anywhere with `FeedbackCenter.present()`.
+
 ### Smart Feedback Prompt
 
 A non-intrusive prompt that appears after certain conditions are met.
@@ -188,10 +217,22 @@ ContentView()
 ```
 
 Trigger options:
+- `.afterEvents("export-done", count: 3)` - **Recommended**: right after a positive moment (record them with `FeedbackEvents.record("export-done")`) — asking after the user succeeded converts far better than asking at launch
 - `.afterSessions(5)` - After N app sessions
 - `.afterDays(7)` - After N days since install
 - `.afterSessionsAndDays(sessions: 3, days: 7)` - Both conditions
 - `.immediately` - For testing
+
+### "You Asked, We Built It" Toast
+
+The retention loop no hosted service can match: because votes are tracked per device, the app can detect when something *this user* voted for ships and celebrate it:
+
+```swift
+ContentView()
+    .feedbackShippedToast(workerURL: "https://your-worker.workers.dev")
+```
+
+When feedback the user voted on moves to `completed` or `released`, they get a one-time "🎉 You asked, we built it!" toast with a button to see what's new. Checks run at most every 6 hours and never celebrate items that shipped before the user first saw them.
 
 Customize the message:
 ```swift
@@ -209,9 +250,11 @@ Customize the message:
 ## Features
 
 ### For Users
-- Submit bug reports and feature requests
-- Vote on existing feedback
+- One-box composer: type a thought, the title and type (bug/idea) are derived automatically — no form schema
+- Duplicate detection while typing: similar existing feedback appears with a "vote instead" action
+- Vote on existing feedback, with a success screen that shows the created item (not a dead-end alert)
 - View feedback status (Open, Planned, In Progress, Completed, Released)
+- A "You asked, we built it" toast when something they voted for ships
 - Add comments to feedback items
 - Search and filter feedback
 
@@ -244,6 +287,7 @@ Create these labels in your GitHub repository for proper categorization.
 |----------|--------|-------------|
 | `/health` | GET | Health check |
 | `/feedback/list` | GET | List all feedback |
+| `/feedback/search` | GET | Search feedback (duplicate detection) |
 | `/feedback/submit` | POST | Submit new feedback |
 | `/feedback/:id` | GET | Get feedback details |
 | `/feedback/:id/vote` | POST | Toggle vote |

@@ -35,6 +35,44 @@ public enum FeedbackTrigger {
 
     /// Custom trigger with a closure
     case custom(() -> Bool)
+
+    /// Show right after a positive moment: once `FeedbackEvents.record(event)`
+    /// has been called `count` times. Asking after the user succeeded at
+    /// something converts far better than asking at launch.
+    ///
+    /// ```swift
+    /// // Wherever the user completes something meaningful:
+    /// FeedbackEvents.record("export-completed")
+    ///
+    /// // On your root view:
+    /// .feedbackPrompt(workerURL: ..., trigger: .afterEvents("export-completed", count: 3))
+    /// ```
+    case afterEvents(String, count: Int)
+}
+
+// MARK: - Positive-Moment Events
+
+/// Records positive moments (task completions, milestones) that drive
+/// `FeedbackTrigger.afterEvents` — so the prompt appears right after the
+/// app delivered value, not while the user is starting a task.
+public enum FeedbackEvents {
+    static let eventRecorded = Notification.Name("IndieFeedbackEventRecorded")
+
+    /// Record one occurrence of a named event (e.g. "export-completed").
+    public static func record(_ event: String) {
+        let key = counterKey(for: event)
+        let defaults = UserDefaults.standard
+        defaults.set(defaults.integer(forKey: key) + 1, forKey: key)
+        NotificationCenter.default.post(name: eventRecorded, object: event)
+    }
+
+    static func count(of event: String) -> Int {
+        UserDefaults.standard.integer(forKey: counterKey(for: event))
+    }
+
+    private static func counterKey(for event: String) -> String {
+        "IndieFeedback_event_\(event)"
+    }
 }
 
 /// Defines how long to wait before showing the prompt again.
@@ -63,6 +101,8 @@ class FeedbackPromptManager: ObservableObject {
     private var lastPromptKey: String { userDefaultsPrefix + "lastPrompt" }
     private var hasRespondedKey: String { userDefaultsPrefix + "hasResponded" }
 
+    private var eventObserver: NSObjectProtocol?
+
     init(trigger: FeedbackTrigger, cooldown: FeedbackCooldown, appName: String) {
         self.trigger = trigger
         self.cooldown = cooldown
@@ -70,6 +110,24 @@ class FeedbackPromptManager: ObservableObject {
 
         recordSession()
         evaluateTrigger()
+
+        // Event-based triggers re-evaluate mid-session, so the prompt
+        // appears right after the positive moment — not at next launch
+        if case .afterEvents = trigger {
+            eventObserver = NotificationCenter.default.addObserver(
+                forName: FeedbackEvents.eventRecorded,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.evaluateTrigger()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = eventObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     private func recordSession() {
@@ -116,6 +174,9 @@ class FeedbackPromptManager: ObservableObject {
 
         case .custom(let condition):
             shouldTrigger = condition()
+
+        case .afterEvents(let event, let count):
+            shouldTrigger = FeedbackEvents.count(of: event) >= count
         }
 
         if shouldTrigger {

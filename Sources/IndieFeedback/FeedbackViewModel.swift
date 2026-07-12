@@ -239,11 +239,63 @@ class FeedbackViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Search Feedback (duplicate detection while composing)
+
+    /// Best-effort search for similar existing feedback. Never surfaces
+    /// errors — an empty result simply hides the "similar" section.
+    func searchFeedback(query: String) async -> [FeedbackItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 3,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+            return []
+        }
+
+        var urlString = "\(workerURL)/feedback/search?q=\(encoded)&deviceID=\(deviceID)"
+        if let appID = appID {
+            urlString += "&app=\(appID)"
+        }
+        guard let url = URL(string: urlString) else { return [] }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url: url))
+            guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+                return []
+            }
+            let result = try JSONDecoder.feedbackDecoder.decode(FeedbackListResponse.self, from: data)
+            return result.items
+        } catch {
+            return []
+        }
+    }
+
+    // MARK: - Snapshot Fetch (shipped-toast check)
+
+    /// Fetches feedback items without touching any published state.
+    /// Used by the "you asked, we built it" tracker.
+    func fetchItemsSnapshot(perPage: Int = 100) async -> [FeedbackItem] {
+        var urlString = "\(workerURL)/feedback/list?deviceID=\(deviceID)&page=1&per_page=\(perPage)"
+        if let appID = appID {
+            urlString += "&app=\(appID)"
+        }
+        guard let url = URL(string: urlString) else { return [] }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url: url))
+            guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+                return []
+            }
+            return try JSONDecoder.feedbackDecoder.decode(FeedbackListResponse.self, from: data).items
+        } catch {
+            return []
+        }
+    }
+
     // MARK: - Vote on Feedback
 
-    func toggleVote(for feedbackItem: FeedbackItem) async {
+    @discardableResult
+    func toggleVote(for feedbackItem: FeedbackItem) async -> VoteResponse? {
         guard let url = endpointURL("/feedback/\(feedbackItem.id)/vote") else {
-            return
+            return nil
         }
 
         let requestBody = ["deviceID": deviceID]
@@ -254,7 +306,7 @@ class FeedbackViewModel: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: urlRequest)
 
             guard let httpResponse = response as? HTTPURLResponse else {
-                return
+                return nil
             }
 
             if httpResponse.statusCode == 429 {
@@ -262,11 +314,11 @@ class FeedbackViewModel: ObservableObject {
                 await MainActor.run {
                     self.errorMessage = "Rate limit exceeded. Try again in \(errorResponse.retryAfter ?? 60) seconds."
                 }
-                return
+                return nil
             }
 
             guard httpResponse.statusCode == 200 else {
-                return
+                return nil
             }
 
             let voteResponse = try JSONDecoder.feedbackDecoder.decode(VoteResponse.self, from: data)
@@ -278,8 +330,10 @@ class FeedbackViewModel: ObservableObject {
                     feedbackItems[index].hasVoted = voteResponse.voted
                 }
             }
+            return voteResponse
         } catch {
             print("Error voting: \(error)")
+            return nil
         }
     }
 

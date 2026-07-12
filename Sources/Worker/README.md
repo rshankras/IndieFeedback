@@ -130,6 +130,14 @@ GET /feedback/list?deviceID=<uuid>&status=open&page=1&per_page=20
 Response: { "items": [...], "totalCount": 100 }
 ```
 
+### Search Feedback
+```
+GET /feedback/search?q=dark+mode&deviceID=<uuid>
+Response: { "items": [up to 5 matches] }
+Used by the app for duplicate detection while composing.
+Results cached 60s (the GitHub search API has its own rate limit).
+```
+
 ### Create Feedback
 ```
 POST /feedback/submit

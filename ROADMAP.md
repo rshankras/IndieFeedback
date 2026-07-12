@@ -48,6 +48,23 @@ Vote data used to live only in Cloudflare KV, split from the feedback itself. No
 - ⬜ **README screenshots/GIF** of the iOS and macOS views (needs a worker with real data).
 - ⬜ **Flip the repository public**, then submit to the **Swift Package Index**.
 
+## 4. Intuitive feedback UX — ✅ done
+
+Making giving feedback feel like a conversation, not a form:
+
+- ✅ **One-box composer**: a single "What's on your mind?" field — the title derives from the first line, the type (bug/idea) is inferred from keywords and correctable with a tap.
+- ✅ **Duplicate detection while typing**: similar existing feedback appears inline with a "vote instead" action (new `/feedback/search` endpoint, debounced, briefly cached).
+- ✅ **Success card instead of a dead-end alert**: shows the created item and teaches that feedback is public and votable.
+- ✅ **"You asked, we built it" toast** (`.feedbackShippedToast`): celebrates when items this device voted for ship — per-device vote tracking makes this loop nearly free.
+- ✅ **Native entry points**: `FeedbackCommands` for the macOS Help menu, `FeedbackSettingsRow` for Settings screens, `FeedbackCenter.present()` for programmatic triggering.
+- ✅ **Positive-moment prompts**: `FeedbackTrigger.afterEvents` + `FeedbackEvents.record()` ask for feedback right after the user succeeds at something, not at launch.
+
+## 5. Future ideas
+
+- **Screenshot-on-shake**: auto-capture and annotate a screenshot when shaking to report a bug; would need the GitHub Contents API (committing images to an assets folder) and broader App permissions.
+- **On-device AI type/duplicate classification**: use Apple's Foundation Models framework (iOS 26+) as a smarter, still-private upgrade over the keyword heuristic.
+- **Localization** of the package UI strings.
+
 ---
 
 Contributions and suggestions are welcome — open an issue to discuss.
