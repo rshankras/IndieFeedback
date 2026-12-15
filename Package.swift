@@ -21,5 +21,10 @@ let package = Package(
             dependencies: [],
             path: "Sources/IndieFeedback"
         ),
+        .testTarget(
+            name: "IndieFeedbackTests",
+            dependencies: ["IndieFeedback"],
+            path: "Tests/IndieFeedbackTests"
+        ),
     ]
 )

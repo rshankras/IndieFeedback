@@ -194,6 +194,15 @@ public struct IndieFeedbackView: View {
                 Spacer()
                 ProgressView()
                 Spacer()
+            } else if viewModel.feedbackItems.isEmpty, let message = viewModel.errorMessage {
+                // A failed load must not look like an empty board (#4).
+                Spacer()
+                ErrorView(message: message) {
+                    Task { await viewModel.fetchFeedback() }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("feedback.loadError")
+                Spacer()
             } else if filteredItems.isEmpty {
                 Spacer()
                 emptyState
