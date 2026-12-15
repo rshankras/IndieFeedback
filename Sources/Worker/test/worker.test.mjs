@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import assert from 'node:assert';
 import { GitHubAuth } from '../src/auth.js';
 import { VoteManager } from '../src/votemanager.js';
+import { reportIssue, REPORTED_LABEL } from '../src/report.js';
 
 // ---------- helpers ----------
 function mockKV() {
@@ -200,3 +201,33 @@ function mockGitHub() {
 }
 
 console.log('\nAll worker unit tests passed.');
+
+// ---------- Report: labels and assigns feedback items only ----------
+{
+	function mockIssues(labels, { assignFails = false } = {}) {
+		const calls = { labels: [], assignees: [] };
+		return {
+			calls,
+			async getIssue() { return { labels: labels.map((name) => ({ name })) }; },
+			async addLabels(n, l) { calls.labels.push([n, l]); },
+			async addAssignees(n, a) {
+				if (assignFails) throw new Error('422 cannot assign');
+				calls.assignees.push([n, a]);
+			},
+		};
+	}
+
+	const feedback = mockIssues(['user-feedback', 'bug']);
+	assert.equal(await reportIssue(feedback, 7, 'owner'), true);
+	assert.deepEqual(feedback.calls.labels, [[7, [REPORTED_LABEL]]]);
+	assert.deepEqual(feedback.calls.assignees, [[7, ['owner']]]);
+
+	const devIssue = mockIssues(['enhancement']);
+	assert.equal(await reportIssue(devIssue, 8, 'owner'), false);
+	assert.equal(devIssue.calls.labels.length, 0, 'a non-feedback issue is never labelled');
+
+	const orgRepo = mockIssues(['user-feedback'], { assignFails: true });
+	assert.equal(await reportIssue(orgRepo, 9, 'some-org'), true, 'label still counts when assignment fails');
+	assert.deepEqual(orgRepo.calls.labels, [[9, [REPORTED_LABEL]]]);
+	console.log('✅ Report: feedback items labelled + assigned; other issues refused; assignment failure tolerated');
+}

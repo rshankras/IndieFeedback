@@ -89,6 +89,26 @@ export class GitHubClient {
 	}
 
 	/**
+	 * Add labels to an issue (labels that don't exist yet are created)
+	 */
+	async addLabels(issueNumber, labels) {
+		return this.request(`/repos/${this.owner}/${this.repo}/issues/${issueNumber}/labels`, {
+			method: 'POST',
+			body: JSON.stringify({ labels }),
+		});
+	}
+
+	/**
+	 * Assign people to an issue
+	 */
+	async addAssignees(issueNumber, assignees) {
+		return this.request(`/repos/${this.owner}/${this.repo}/issues/${issueNumber}/assignees`, {
+			method: 'POST',
+			body: JSON.stringify({ assignees }),
+		});
+	}
+
+	/**
 	 * Get reactions for an issue
 	 */
 	async getReactions(issueNumber) {

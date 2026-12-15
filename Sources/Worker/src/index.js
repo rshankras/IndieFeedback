@@ -13,6 +13,7 @@ import { GitHubAuth } from './auth';
 import { RateLimiter } from './ratelimiter';
 import { CacheManager } from './cache';
 import { VoteManager } from './votemanager';
+import { reportIssue } from './report';
 
 /**
  * Main request handler
@@ -110,6 +111,11 @@ export default {
 			else if (path.match(/^\/feedback\/\d+\/comment$/) && method === 'POST') {
 				const issueNumber = parseInt(path.split('/')[2]);
 				response = await handleAddComment(request, issueNumber, github, corsHeaders);
+			}
+			// Report a post or comment
+			else if (path.match(/^\/feedback\/\d+\/report$/) && method === 'POST') {
+				const issueNumber = parseInt(path.split('/')[2]);
+				response = await handleReport(request, issueNumber, app, github, corsHeaders);
 			}
 			// Get issue details
 			else if (path.match(/^\/feedback\/\d+$/) && method === 'GET') {
@@ -461,6 +467,24 @@ async function handleAddComment(request, issueNumber, github, corsHeaders) {
 		201,
 		corsHeaders
 	);
+}
+
+/**
+ * Report a post or comment for the developer to review
+ */
+async function handleReport(request, issueNumber, app, github, corsHeaders) {
+	const body = await request.json();
+
+	if (!body.deviceID) {
+		return jsonResponse({ error: 'Missing required field: deviceID' }, 400, corsHeaders);
+	}
+
+	const flagged = await reportIssue(github, issueNumber, app.owner);
+	if (!flagged) {
+		return jsonResponse({ error: 'Not a feedback item' }, 404, corsHeaders);
+	}
+
+	return jsonResponse({ success: true }, 200, corsHeaders);
 }
 
 /**

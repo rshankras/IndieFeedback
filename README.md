@@ -321,8 +321,18 @@ IndieFeedback uses these labels to organize feedback:
 | `status:in-progress` | Currently being worked on |
 | `status:completed` | Implementation complete |
 | `status:released` | Available in a release |
+| `reported` | Someone reported the post or a comment (added by the worker) |
 
 Create these labels in your GitHub repository for proper categorization.
+
+## Reports and moderation
+
+Posts and comments are public, so App Review's user-generated content rule (guideline 1.2) applies. The board covers its part:
+
+- **Report.** Every post (the ⋯ menu in its detail view) and every comment from the app has a Report action. The reported post or comment is hidden on that device straight away and the worker flags the issue: it adds the `reported` label and assigns the issue to the repo owner, so GitHub notifies you.
+- **Posting rules.** The composer says posts are public, asks people not to include personal or health details, and says abusive posts are removed.
+
+Your part: check issues labelled `reported` within a day. Close the issue, or delete the comment, to remove it for everyone, then remove the label. Say this in your App Review notes, and keep a support contact in the app.
 
 ## API Endpoints
 
@@ -335,6 +345,7 @@ Create these labels in your GitHub repository for proper categorization.
 | `/feedback/:id` | GET | Get feedback details |
 | `/feedback/:id/vote` | POST | Toggle vote |
 | `/feedback/:id/comment` | POST | Add comment |
+| `/feedback/:id/report` | POST | Report a post or comment |
 | `/roadmap` | GET | Get milestones |
 | `/changelog` | GET | Get releases |
 

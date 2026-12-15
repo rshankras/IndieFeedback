@@ -31,6 +31,7 @@ class FeedbackViewModel: ObservableObject {
     private let deviceID: String
     private let appID: String?
     private let apiSecret: String?
+    let reported: ReportedContent
 
     // MARK: - Task Management
 
@@ -47,6 +48,7 @@ class FeedbackViewModel: ObservableObject {
         self.workerURL = workerURL ?? FeedbackConfiguration.shared.workerURL
         self.appID = appID ?? FeedbackConfiguration.shared.appID
         self.apiSecret = apiSecret ?? FeedbackConfiguration.shared.apiSecret
+        self.reported = ReportedContent(appID: self.appID)
         // Use persistent UUID from Keychain (survives app reinstalls)
         self.deviceID = KeychainHelper.shared.getOrCreateDeviceUUID()
     }
@@ -106,7 +108,7 @@ class FeedbackViewModel: ObservableObject {
         // Cancel any existing fetch task
         fetchTask?.cancel()
 
-        print("📥 [FeedbackVM] Fetching feedback (status: \(status?.rawValue ?? "all"), page: \(page), bustCache: \(bustCache))...")
+        feedbackLog("📥 [FeedbackVM] Fetching feedback (status: \(status?.rawValue ?? "all"), page: \(page), bustCache: \(bustCache))...")
         await MainActor.run { isLoading = true }
 
         // Create a new task for this fetch
@@ -127,7 +129,7 @@ class FeedbackViewModel: ObservableObject {
                     urlString += "&app=\(appID)"
                 }
 
-                print("🌐 [FeedbackVM] Request URL: \(urlString)")
+                feedbackLog("🌐 [FeedbackVM] Request URL: \(urlString)")
 
                 guard let url = URL(string: urlString) else {
                     throw FeedbackError.invalidURL
@@ -145,7 +147,7 @@ class FeedbackViewModel: ObservableObject {
                     throw FeedbackError.invalidResponse
                 }
 
-                print("📡 [FeedbackVM] Response status: \(httpResponse.statusCode)")
+                feedbackLog("📡 [FeedbackVM] Response status: \(httpResponse.statusCode)")
 
                 if httpResponse.statusCode == 429 {
                     let errorResponse = try JSONDecoder.feedbackDecoder.decode(ErrorResponse.self, from: data)
@@ -157,19 +159,19 @@ class FeedbackViewModel: ObservableObject {
                 }
 
                 let feedbackResponse = try JSONDecoder.feedbackDecoder.decode(FeedbackListResponse.self, from: data)
-                print("📦 [FeedbackVM] Decoded \(feedbackResponse.items.count) items")
+                feedbackLog("📦 [FeedbackVM] Decoded \(feedbackResponse.items.count) items")
 
                 // Check for cancellation before updating UI
                 try Task.checkCancellation()
 
                 await MainActor.run {
-                    self.feedbackItems = feedbackResponse.items
+                    self.feedbackItems = self.reported.visible(feedbackResponse.items)
                     self.isLoading = false
                     self.errorMessage = nil
-                    print("✅ [FeedbackVM] Updated feedbackItems: \(self.feedbackItems.count) items")
+                    feedbackLog("✅ [FeedbackVM] Updated feedbackItems: \(self.feedbackItems.count) items")
                 }
             } catch is CancellationError {
-                print("⚠️ [FeedbackVM] Fetch task was cancelled")
+                feedbackLog("⚠️ [FeedbackVM] Fetch task was cancelled")
                 await MainActor.run {
                     self.isLoading = false
                 }
@@ -183,7 +185,7 @@ class FeedbackViewModel: ObservableObject {
                         self.errorMessage = error.localizedDescription
                     }
                 }
-                print("❌ [FeedbackVM] Error fetching feedback: \(error)")
+                feedbackLog("❌ [FeedbackVM] Error fetching feedback: \(error)")
             }
         }
 
@@ -210,7 +212,7 @@ class FeedbackViewModel: ObservableObject {
 
             // Debug: Print request body
             if let jsonString = String(data: urlRequest.httpBody ?? Data(), encoding: .utf8) {
-                print("📤 Submitting feedback: \(jsonString)")
+                feedbackLog("📤 Submitting feedback: \(jsonString)")
             }
 
             let (data, response) = try await URLSession.shared.data(for: urlRequest)
@@ -227,7 +229,7 @@ class FeedbackViewModel: ObservableObject {
             guard httpResponse.statusCode == 201 else {
                 // Debug: Print error response
                 if let errorString = String(data: data, encoding: .utf8) {
-                    print("❌ Server error (\(httpResponse.statusCode)): \(errorString)")
+                    feedbackLog("❌ Server error (\(httpResponse.statusCode)): \(errorString)")
                 }
                 return .failure(FeedbackError.httpError(statusCode: httpResponse.statusCode))
             }
@@ -262,7 +264,7 @@ class FeedbackViewModel: ObservableObject {
                 return []
             }
             let result = try JSONDecoder.feedbackDecoder.decode(FeedbackListResponse.self, from: data)
-            return result.items
+            return reported.visible(result.items)
         } catch {
             return []
         }
@@ -332,7 +334,7 @@ class FeedbackViewModel: ObservableObject {
             }
             return voteResponse
         } catch {
-            print("Error voting: \(error)")
+            feedbackLog("Error voting: \(error)")
             return nil
         }
     }
@@ -370,6 +372,33 @@ class FeedbackViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Report
+
+    /// Reports a post, or one of its comments, to the developer and hides it
+    /// on this device. It stays hidden even if the report can't be sent.
+    @discardableResult
+    func report(_ feedbackItem: FeedbackItem, commentID: Int? = nil) async -> Bool {
+        if let commentID {
+            reported.hideComment(commentID)
+        } else {
+            reported.hideItem(feedbackItem.id)
+            await MainActor.run { feedbackItems.removeAll { $0.id == feedbackItem.id } }
+        }
+
+        guard let url = endpointURL("/feedback/\(feedbackItem.id)/report") else { return false }
+        var requestBody: [String: Any] = ["deviceID": deviceID]
+        if let commentID { requestBody["commentID"] = commentID }
+
+        do {
+            let urlRequest = authorizedRequest(url: url, method: "POST", body: try JSONSerialization.data(withJSONObject: requestBody))
+            let (_, response) = try await URLSession.shared.data(for: urlRequest)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            feedbackLog("Error reporting: \(error)")
+            return false
+        }
+    }
+
     // MARK: - Fetch Roadmap
 
     func fetchRoadmap() async {
@@ -397,7 +426,7 @@ class FeedbackViewModel: ObservableObject {
                 self.isLoading = false
                 self.errorMessage = error.localizedDescription
             }
-            print("Error fetching roadmap: \(error)")
+            feedbackLog("Error fetching roadmap: \(error)")
         }
     }
 
@@ -424,19 +453,19 @@ class FeedbackViewModel: ObservableObject {
             await MainActor.run {
                 self.errorMessage = error.localizedDescription
             }
-            print("Error fetching changelog: \(error)")
+            feedbackLog("Error fetching changelog: \(error)")
         }
     }
 
     // MARK: - Refresh Feedback (Force Fetch)
 
     func refreshFeedback() async {
-        print("🔄 [FeedbackVM] Starting refresh...")
+        feedbackLog("🔄 [FeedbackVM] Starting refresh...")
         // Don't clear existing items during refresh to avoid empty state flash
         // Use silentError to avoid showing "cancelled" errors during pull-to-refresh
         // Use bustCache to force fresh data from GitHub
         await fetchFeedback(status: selectedStatus, silentError: true, bustCache: true)
-        print("✅ [FeedbackVM] Refresh completed. Total items: \(feedbackItems.count)")
+        feedbackLog("✅ [FeedbackVM] Refresh completed. Total items: \(feedbackItems.count)")
     }
 
     // MARK: - Filter by Status
@@ -474,7 +503,7 @@ class FeedbackViewModel: ObservableObject {
             let detailedItem = try JSONDecoder.feedbackDecoder.decode(FeedbackItem.self, from: data)
             return detailedItem
         } catch {
-            print("Error fetching feedback detail: \(error)")
+            feedbackLog("Error fetching feedback detail: \(error)")
             await MainActor.run {
                 self.errorMessage = error.localizedDescription
             }

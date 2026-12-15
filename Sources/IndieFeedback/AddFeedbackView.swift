@@ -91,7 +91,7 @@ struct AddFeedbackView: View {
                     manualType = type
                 }
             } footer: {
-                Text("The first line becomes the title. Your feedback is public and others can vote on it.")
+                Text("The first line becomes the title. Posts are public: anyone can read and vote on them. Don't include personal or health details. Abusive posts are removed.")
                     .font(.caption2)
                     .foregroundColor(theme.secondaryTextColor)
             }

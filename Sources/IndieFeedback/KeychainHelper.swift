@@ -30,17 +30,21 @@ class KeychainHelper {
         return newUUID
     }
 
+    /// Adds the value, or updates it if the key exists. Nothing is deleted
+    /// first, so a failed write never loses the stored ID.
     private func save(key: String, value: String) {
-        let data = value.data(using: .utf8)!
-
-        let query: [String: Any] = [
+        let data = Data(value.utf8)
+        let match: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: key,
-            kSecValueData as String: data
+            kSecAttrAccount as String: key
         ]
+        var add = match
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 
-        SecItemDelete(query as CFDictionary)
-        SecItemAdd(query as CFDictionary, nil)
+        if SecItemAdd(add as CFDictionary, nil) == errSecDuplicateItem {
+            SecItemUpdate(match as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        }
     }
 
     private func read(key: String) -> String? {

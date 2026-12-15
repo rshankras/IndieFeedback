@@ -26,6 +26,17 @@ struct FeedbackDetailView: View {
     @State private var isSubmittingComment = false
     @State private var showingAlert = false
     @State private var alertMessage = ""
+    @State private var reportTarget: ReportTarget?
+    @State private var hiddenCommentIDs: Set<Int> = []
+
+    private enum ReportTarget: Equatable {
+        case post
+        case comment(Int)
+    }
+
+    private var visibleComments: [FeedbackComment] {
+        viewModel.reported.visible(currentItem.comments ?? []).filter { !hiddenCommentIDs.contains($0.id) }
+    }
 
     var currentItem: FeedbackItem {
         detailedItem ?? feedbackItem
@@ -46,17 +57,34 @@ struct FeedbackDetailView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    reportMenu
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     doneButton
                 }
             }
             #else
             .toolbar {
+                ToolbarItem(placement: .automatic) {
+                    reportMenu
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     doneButton
                 }
             }
             #endif
+            .confirmationDialog(
+                reportTarget == .post ? "Report this post?" : "Report this comment?",
+                isPresented: Binding(get: { reportTarget != nil }, set: { if !$0 { reportTarget = nil } }),
+                titleVisibility: .visible,
+                presenting: reportTarget
+            ) { target in
+                Button("Report", role: .destructive) { report(target) }
+                Button("Cancel", role: .cancel) { }
+            } message: { _ in
+                Text("It will be hidden for you and sent to the developer to review.")
+            }
             .alert("Comment Posted", isPresented: $showingAlert) {
                 Button("OK", role: .cancel) { }
             } message: {
@@ -65,6 +93,31 @@ struct FeedbackDetailView: View {
         }
         .onAppear {
             loadDetails()
+        }
+    }
+
+    private var reportMenu: some View {
+        Menu {
+            Button(role: .destructive) {
+                reportTarget = .post
+            } label: {
+                Label("Report Post", systemImage: "flag")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .accessibilityLabel("More")
+        }
+        .accessibilityIdentifier("feedback.detail.more")
+    }
+
+    private func report(_ target: ReportTarget) {
+        switch target {
+        case .post:
+            Task { await viewModel.report(currentItem) }
+            dismiss()
+        case .comment(let id):
+            hiddenCommentIDs.insert(id)
+            Task { await viewModel.report(currentItem, commentID: id) }
         }
     }
 
@@ -162,15 +215,19 @@ struct FeedbackDetailView: View {
                     .font(theme.titleFont)
                     .foregroundColor(theme.textColor)
                 Spacer()
-                Text("\(currentItem.comments?.count ?? 0)")
+                Text("\(visibleComments.count)")
                     .font(.subheadline)
                     .foregroundColor(theme.secondaryTextColor)
             }
             .padding(.horizontal)
 
-            if let comments = currentItem.comments, !comments.isEmpty {
-                ForEach(comments) { comment in
-                    CommentRow(comment: comment, theme: theme)
+            if !visibleComments.isEmpty {
+                ForEach(visibleComments) { comment in
+                    CommentRow(
+                        comment: comment,
+                        theme: theme,
+                        onReport: comment.isFromDeveloper ? nil : { reportTarget = .comment(comment.id) }
+                    )
                 }
             } else {
                 Text("No comments yet. Be the first to comment!")
@@ -281,6 +338,7 @@ struct FeedbackDetailView: View {
 struct CommentRow: View {
     let comment: FeedbackComment
     var theme: FeedbackTheme = .default
+    var onReport: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -319,6 +377,20 @@ struct CommentRow: View {
             Text(comment.createdAt.formatted(date: .abbreviated, time: .omitted))
                 .font(theme.captionFont)
                 .foregroundColor(theme.secondaryTextColor)
+
+            if let onReport {
+                Menu {
+                    Button(role: .destructive, action: onReport) {
+                        Label("Report Comment", systemImage: "flag")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundColor(theme.secondaryTextColor)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Comment options")
+            }
         }
     }
 
