@@ -231,3 +231,67 @@ console.log('\nAll worker unit tests passed.');
 	assert.deepEqual(orgRepo.calls.labels, [[9, [REPORTED_LABEL]]]);
 	console.log('✅ Report: feedback items labelled + assigned; other issues refused; assignment failure tolerated');
 }
+
+// ---------- Only feedback items are reachable through the routes ----------
+{
+	const { default: worker } = await import('../src/index.js');
+	const issue = (number, labels, repo = 'o/r') => ({
+		number, title: `Issue ${number}`, body: 'private text', state: 'open', comments: 0,
+		labels: labels.map((name) => ({ name })), html_url: `https://github.com/${repo}/issues/${number}`,
+		repository_url: `https://api.github.com/repos/${repo}`,
+		created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+	});
+	const issues = { 7: issue(7, ['user-feedback']), 8: issue(8, ['enhancement']) };
+	let writes = [];
+	const reply = (data, status = 200) => new Response(JSON.stringify(data), { status });
+	globalThis.fetch = async (url, opts = {}) => {
+		const path = String(url).replace('https://api.github.com', '');
+		if (opts.method && opts.method !== 'GET') {
+			writes.push(`${opts.method} ${path}`);
+			return reply({ id: 1, html_url: 'x', user: { login: 'bot' }, body: '' }, 201);
+		}
+		if (path.startsWith('/search/issues')) {
+			return reply({ items: [issues[7], issues[8], issue(9, ['user-feedback'], 'o/other')] });
+		}
+		if (/\/comments$/.test(path)) return reply([]);
+		const n = path.match(/^\/repos\/o\/r\/issues\/(\d+)$/)?.[1];
+		return issues[n] ? reply(issues[n]) : reply({ message: 'Not Found' }, 404);
+	};
+	const call = async (path, body) => {
+		writes = [];
+		const env = {
+			FEEDBACK_CACHE: mockKV(), GITHUB_TOKEN: 't', RATE_LIMIT_PER_HOUR: '1000',
+			APPS: '{"demo":{"owner":"o","repo":"r"}}',
+		};
+		const res = await worker.fetch(new Request(`https://w.test${path}${path.includes('?') ? '&' : '?'}app=demo`,
+			body ? { method: 'POST', body: JSON.stringify(body) } : {}), env, {});
+		return { status: res.status, text: await res.text(), writes };
+	};
+	const device = { deviceID: 'device-1234' };
+
+	// Feedback items keep working
+	assert.equal((await call('/feedback/7')).status, 200);
+	assert.equal((await call('/feedback/7/comment', { ...device, comment: 'hi' })).status, 201);
+	assert.equal((await call('/feedback/7/vote', device)).status, 200);
+	assert.equal((await call('/feedback/7/report', device)).status, 200);
+
+	// Other issues, and issues that don't exist, give the same answer and no writes
+	const missing = await call('/feedback/99');
+	assert.equal(missing.status, 404);
+	for (const [path, body] of [
+		['/feedback/8'],
+		['/feedback/8/comment', { ...device, comment: 'hi' }],
+		['/feedback/8/vote', device],
+		['/feedback/8/report', device],
+	]) {
+		const r = await call(path, body);
+		assert.equal(r.status, 404, `${path} must be refused`);
+		assert.equal(r.text, missing.text, `${path} must not reveal that the issue exists`);
+		assert.deepEqual(r.writes, [], `${path} must not write to GitHub`);
+	}
+
+	// Search returns this repo's feedback items only, whatever GitHub sends back
+	const found = JSON.parse((await call('/feedback/search?q=issue')).text);
+	assert.deepEqual(found.items.map((i) => i.id), [7]);
+	console.log('✅ Routes: only feedback items can be read, commented on, voted for or found');
+}

@@ -8,12 +8,13 @@
  * var; requests without it fall back to REPO_OWNER/REPO_NAME.
  */
 
-import { GitHubClient } from './github';
-import { GitHubAuth } from './auth';
-import { RateLimiter } from './ratelimiter';
-import { CacheManager } from './cache';
-import { VoteManager } from './votemanager';
-import { reportIssue } from './report';
+import { GitHubClient } from './github.js';
+import { GitHubAuth } from './auth.js';
+import { RateLimiter } from './ratelimiter.js';
+import { CacheManager } from './cache.js';
+import { VoteManager } from './votemanager.js';
+import { reportIssue } from './report.js';
+import { isFeedbackItem, loadFeedbackItem } from './feedbackitem.js';
 
 /**
  * Main request handler
@@ -87,6 +88,13 @@ export default {
 			const cache = new CacheManager(env.FEEDBACK_CACHE);
 			const voteManager = new VoteManager(env.FEEDBACK_CACHE, github, app.prefix);
 
+			// Every route that names an issue goes through this check first
+			const itemMatch = path.match(/^\/feedback\/(\d+)(?:\/|$)/);
+			const item = itemMatch ? await loadFeedbackItem(github, cache, app, parseInt(itemMatch[1])) : null;
+			if (itemMatch && !item) {
+				return jsonResponse({ error: 'Not found' }, 404, corsHeaders);
+			}
+
 			// Route handling
 			let response;
 
@@ -119,8 +127,7 @@ export default {
 			}
 			// Get issue details
 			else if (path.match(/^\/feedback\/\d+$/) && method === 'GET') {
-				const issueNumber = parseInt(path.split('/')[2]);
-				response = await handleGetIssue(url, issueNumber, app, github, cache, voteManager, deviceID, corsHeaders);
+				response = await handleGetIssue(item, github, voteManager, deviceID, corsHeaders);
 			}
 			// Get roadmap
 			else if (path === '/roadmap' && method === 'GET') {
@@ -348,7 +355,11 @@ async function handleSearchFeedback(url, app, github, cache, voteManager, device
 	let issues = await cache.get(cacheKey);
 	if (!issues) {
 		const result = await github.searchIssues(`${q} label:user-feedback`);
-		issues = (result.items || []).slice(0, 5);
+		// The query text can carry search qualifiers, so check the results too
+		const repoURL = `/repos/${app.owner}/${app.repo}`.toLowerCase();
+		issues = (result.items || [])
+			.filter((i) => isFeedbackItem(i) && i.repository_url.toLowerCase().endsWith(repoURL))
+			.slice(0, 5);
 		await cache.set(cacheKey, issues, 60);
 	}
 
@@ -490,19 +501,8 @@ async function handleReport(request, issueNumber, app, github, corsHeaders) {
 /**
  * Get issue details
  */
-async function handleGetIssue(url, issueNumber, app, github, cache, voteManager, deviceID, corsHeaders) {
-	// Try cache first
-	const cacheKey = `issue_${app.prefix}${issueNumber}`;
-	const cached = await cache.get(cacheKey);
-
-	let issue;
-	if (cached) {
-		issue = cached;
-	} else {
-		issue = await github.getIssue(issueNumber);
-		// Cache for 2 minutes
-		await cache.set(cacheKey, issue, 120);
-	}
+async function handleGetIssue(issue, github, voteManager, deviceID, corsHeaders) {
+	const issueNumber = issue.number;
 
 	// Get comments and (cached) vote data in parallel
 	const [comments, kvVoteCount, kvHasVoted] = await Promise.all([
